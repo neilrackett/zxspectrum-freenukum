@@ -14,25 +14,21 @@ u8 wall_tile;
 u16 nsleep;
 u8 level, passed, playing, lasers_off;
 
-static u16 tile_of[224];        /* the level's tiles, for the animated ones */
-static u8 animated[24], nanimated;
+static u8 animated[24], moving[24], nanimated;
 static u8 clock;                /* counts ticks */
 
 static void xlat(u8 i, u16 tile)
 {
-  u16 at = 0xC000 + (tile << 5);
-  XLAT_LO[i] = (u8)at;
-  XLAT_HI[i] = at >> 8;
+  XLAT_LO[i] = ((u8)tile << 2) | 1;     /* the right half's */
+  XLAT_HI[i] = 0xC0 + (u8)(tile >> 6) * 9;
 }
 
 static void animate_tiles(void)
 {
-  u8 i, n;
-  u16 t;
+  u8 n, t, step = clock << 2;
   for (n = 0; n < nanimated; n++) {
-    i = animated[n];
-    t = tile_of[i];
-    xlat(i, (t & ~3) | ((t + clock) & 3));
+    t = moving[n];
+    XLAT_LO[animated[n]] = (t & 0xF0) | ((u8)(t + step) & 0x0F);
   }
 }
 
@@ -54,12 +50,14 @@ static u8 load_level(u8 n)
   first = lz_byte();
   for (i = 0; i < count; i++) {
     tile += lz_byte();
-    tile_of[i] = tile;
     xlat(i, tile);
   }
   nanimated = lz_byte();
-  for (i = 0; i < nanimated; i++) animated[i] = lz_byte();
-  for (i = lz_byte(); i; i--) XLAT_LO[lz_byte()] |= 1;  /* flat: core.asm */
+  for (i = 0; i < nanimated; i++) {
+    t = animated[i] = lz_byte();
+    moving[i] = XLAT_LO[t];
+  }
+  for (i = lz_byte(); i; i--) XLAT_HI[lz_byte()] &= 0xBF;   /* flat: core.asm */
   wall_tile = lz_byte();
   x = lz_byte();
   y = lz_byte();

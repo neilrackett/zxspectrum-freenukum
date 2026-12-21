@@ -158,10 +158,10 @@ void hero_draw(void)
   if (hero.immune == 16) spr_id = hero.dir < 0 ? HERO + 0x38 : HERO + 0x3C;
   base_x = hero.x - 1 - cam_x;
   base_y = hero.y - cam_y;
-  sprite_at(0x00);
-  sprite_at(0x02);
-  sprite_at(0x20);
-  sprite_at(0x22);
+  sprite_at(AT(0, 0));
+  sprite_at(AT(2, 0));
+  sprite_at(AT(0, 2));
+  sprite_at(AT(2, 2));
 }
 
 /* ------------------------------------------------------------- shots */

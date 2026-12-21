@@ -197,10 +197,14 @@ void spawn_from_level(u8 type, u8 x, u8 y, u8 param);
 void wake(void);
 void actors_act(void);
 void actors_draw(u8 front) __z88dk_fastcall;
+void act(void);
+void actor_draw(void);
+u8 actor_touch(void);
 u8 actor_shot(void);            /* on cur */
 void use_stop(void);
 u8 use_any(void);
-void sprite_at(u8 dyx) __z88dk_fastcall;
+void sprite_at(u16 dyx) __z88dk_fastcall;
+#define AT(dx, dy) ((u16)(u8)(dy) << 8 | (u8)(dx))    /* for sprite_at */
 extern u8 base_x, base_y;
 u8 rnd(void);
 

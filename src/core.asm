@@ -26,6 +26,8 @@
         PUBLIC  _page_in, _lz_open, _lz_byte, _lz_unpack, _im2_start
         PUBLIC  _r_build, _r_show, _r_sprite, _r_tile, _a_scan, _r_forget
         PUBLIC  _solid_all, _s_next, _s_ptr, _s_left, _actors_at
+        PUBLIC  _actors_act, _actors_draw
+        EXTERN  _act, _actor_draw, _actor_touch, _cur, _nvis, _hero
         PUBLIC  _solid, _keys_read, _joy_read, _wait_frame, _solid_set
         PUBLIC  _bank, _frames, _cam_x, _cam_y, _spr_x, _spr_y, _spr_id
         PUBLIC  _snd_bank, _snd_table, _snd_play, _snd_off, _scan_end
@@ -408,6 +410,88 @@ sc_done:
         pop     ix
         ret
 
+; void actors_act(void): a tick of each in VIS, by way of cur
+_actors_act:
+        xor     a
+        ld      (_hero+14),a            ; hurt
+        ld      a,(_nvis)
+        or      a
+        ret     z
+        ld      b,a
+        ld      hl,VIS
+aa_next:
+        ld      e,(hl)
+        inc     l
+        ld      d,(hl)
+        inc     l
+        ld      a,(de)
+        or      a
+        jr      z,aa_skip
+        push    bc
+        push    hl
+        push    de
+        ex      de,hl
+        ld      de,_cur
+        call    copy10
+        ld      a,(_cur+1)
+        and     $11                     ; F_HURT, F_ITEM
+        jr      z,aa_act
+        call    _actor_touch
+        ld      a,l
+        or      a
+        jr      nz,aa_gone
+aa_act: call    _act
+aa_gone:
+        pop     de
+        ld      hl,_cur
+        call    copy10
+        pop     hl
+        pop     bc
+aa_skip:
+        djnz    aa_next
+        ret
+
+; void actors_draw(uint8_t front) __z88dk_fastcall: those in VIS whose F_FRONT
+; is as front is
+_actors_draw:
+        ld      a,(_nvis)
+        or      a
+        ret     z
+        ld      b,a
+        ld      c,l
+        ld      hl,VIS
+ad_next:
+        ld      e,(hl)
+        inc     l
+        ld      d,(hl)
+        inc     l
+        ld      a,(de)
+        or      a
+        jr      z,ad_skip
+        inc     de
+        ld      a,(de)
+        dec     de
+        and     $08                     ; F_FRONT
+        cp      c
+        jr      nz,ad_skip
+        push    bc
+        push    hl
+        ex      de,hl
+        ld      de,_cur
+        call    copy10
+        call    _actor_draw
+        pop     hl
+        pop     bc
+ad_skip:
+        djnz    ad_next
+        ret
+
+copy10:
+        REPT    10
+        ldi
+        ENDR
+        ret
+
 ; ----------------------------------------------------------------- renderer
 
 ; void r_build(void): fill NEXT from the map at cam_x, cam_y (in cells), and
@@ -415,30 +499,34 @@ sc_done:
 ;
 ; Rows are built bottom to top and right to left, as PUSH goes.
 
-        MACRO   FETCH
+        MACRO   FETCHU                  ; H on the low bytes, then the high
         ld      a,(de)
         dec     e
         ld      l,a
-        ld      h,XLAT/256
         ld      c,(hl)
         inc     h
         ld      b,(hl)
         ENDM
 
-        MACRO   PAIRTOP
-        FETCH
-        set     3,c
+        MACRO   FETCHD                  ; and back again
+        ld      a,(de)
+        dec     e
+        ld      l,a
+        ld      b,(hl)
+        dec     h
+        ld      c,(hl)
+        ENDM
+
+        MACRO   PUTTOP                  ; XLAT has the right half's address
         push    bc
-        res     3,c
+        dec     c
         push    bc
         ENDM
 
-        MACRO   PAIRBOT
-        FETCH
-        set     4,c
-        set     3,c
+        MACRO   PUTBOT
+        set     1,c
         push    bc
-        res     3,c
+        dec     c
         push    bc
         ENDM
 
@@ -471,6 +559,7 @@ rb_row: ld      a,ixl
 rb_col: ld      a,0
         or      e
         ld      e,a
+        ld      h,XLAT/256
         ld      a,ixl
         rra                             ; carry: a tile's lower half
 rb_half:
@@ -479,39 +568,50 @@ rb_half:
 
         or      a
         jr      z,rb_t16
-        FETCH                           ; right edge: a tile's left half
+        FETCHU                          ; right edge: a tile's left half
+        dec     c
         push    bc
         jr      rb_t15
-rb_t16: PAIRTOP
+rb_t16: FETCHU
+        PUTTOP
 rb_t15:
-        REPT    15
-        PAIRTOP
+        REPT    7
+        FETCHD
+        PUTTOP
+        FETCHU
+        PUTTOP
         ENDR
+        FETCHD
+        PUTTOP
         ld      a,(rb_half+1)
         or      a
         jp      z,rb_done
-        FETCH
-        set     3,c
+        FETCHU
         push    bc
         jp      rb_done
 
 rb_bot: or      a
         jr      z,rb_b16
-        FETCH
-        set     4,c
+        FETCHU
+        inc     c
         push    bc
         jr      rb_b15
-rb_b16: PAIRBOT
+rb_b16: FETCHU
+        PUTBOT
 rb_b15:
-        REPT    15
-        PAIRBOT
+        REPT    7
+        FETCHD
+        PUTBOT
+        FETCHU
+        PUTBOT
         ENDR
+        FETCHD
+        PUTBOT
         ld      a,(rb_half+1)
         or      a
         jr      z,rb_done
-        FETCH
-        set     4,c
-        set     3,c
+        FETCHU
+        set     1,c
         push    bc
 rb_done:
         dec     ixl
@@ -568,13 +668,14 @@ _r_tile:
         ld      hl,(_spr_id)
         add     hl,hl
         add     hl,hl
-        add     hl,hl
-        add     hl,hl
-        add     hl,hl
-        ld      a,h
-        or      $C0
-        ld      d,a
         ld      e,l
+        ld      a,h                     ; nine pages to every 64 tiles
+        add     a,a
+        add     a,a
+        add     a,a
+        add     a,h
+        add     a,$C0
+        ld      d,a
         xor     a
 rt_1:   push    af
         push    de
@@ -584,9 +685,7 @@ rt_1:   push    af
         ld      (hl),e
         inc     hl
         ld      (hl),d
-rt_2:   ld      a,e
-        add     a,8
-        ld      e,a
+rt_2:   inc     e
         pop     af
         inc     a
         cp      4
@@ -633,120 +732,66 @@ rs_b:   set     6,d
         ld      a,1                     ; the backgrounds, from the tiles
         call    page
 
-        xor     a
-rs_bg:  ld      (cellno),a
-        ld      hl,cellatt
-        add     a,l
-        ld      l,a
-        jr      nc,rs_n1
+        ld      hl,(_spr_x)             ; L = x, H = y: cells off the window
+        xor     a                       ; are as good as empty
+        inc     l
+        jr      nz,rs_e1
+        ld      (cellatt),a
+        ld      (cellatt+2),a
+rs_e1:  bit     5,l
+        jr      z,rs_e2
+        ld      (cellatt+1),a
+        ld      (cellatt+3),a
+rs_e2:  dec     l
         inc     h
-rs_n1:  ld      a,(hl)
-        or      a
-        jp      z,rs_skip
-        ld      (thisatt),a
-        ld      a,(cellno)
-        call    cellpos
-        jr      nc,rs_none
-        inc     hl
-        ld      a,(hl)
-        dec     hl
-        cp      $C0
-        jr      nc,rs_new
-        ld      e,(hl)                  ; already composed: draw on it again
-        ld      d,a
-        jr      rs_have
-rs_new: ld      a,(dynused)
-        cp      DYNMAX
-        jr      nc,rs_none
-        inc     a
-        ld      (dynused),a
-        dec     a
-        push    hl
-        ld      l,a
-        ld      h,0
-        add     hl,hl
-        add     hl,hl
-        add     hl,hl
-        ld      de,DYN
-        add     hl,de
-        ex      de,hl                   ; DE = the fresh cell
-        pop     hl
-        ld      c,(hl)                  ; BC = the static one; swap them
-        ld      (hl),e
-        inc     hl
-        ld      b,(hl)
-        ld      (hl),d
-        ld      h,b
-        ld      l,c
-        res     0,l                     ; see drawcell
-        push    hl
-        push    de
-        ld      bc,8
-        ldir
-        pop     de
-        pop     hl
-        call    attaddr
+        jr      nz,rs_e3
+        ld      (cellatt),a
+        ld      (cellatt+1),a
+rs_e3:  dec     h
         ld      a,h
-        add     a,$D8
-        ld      h,a
-        ld      a,(hl)
-        push    de
-        ex      de,hl
-        call    attaddr
-        ld      b,a
-        ld      a,h
-        add     a,$59
-        ld      h,a
-        ld      (hl),b
-        pop     de
-rs_have:
-        push    de                      ; the sprite's colour goes on
-        ex      de,hl
-        call    attaddr
-        ld      a,h
-        add     a,$59
-        ld      h,a
-        ld      a,(thisatt)
-        bit     7,a
-        jr      nz,rs_op
-        ld      b,a
-        ld      a,(hl)
-        and     $38
-        or      b
-        ld      b,a                     ; the same INK as PAPER won't do
-        rrca
-        rrca
-        rrca
-        xor     b
-        and     7
-        ld      a,b
-        jr      nz,rs_op
-        and     7
-        ld      a,b
-        jr      z,rs_op                 ; but black is meant to vanish
-        xor     4
-rs_op:  and     $7F
-        ld      (hl),a
-        pop     de
-        jr      rs_put
-rs_none:
+        cp      19
+        jr      nz,rs_e4
         xor     a
-        ld      (thisatt),a
-rs_skip:
-        ld      de,0
-rs_put: ld      a,(cellno)              ; note where each cell went
-        add     a,a
-        ld      c,a
-        ld      b,0
-        ld      hl,celldst
+        ld      (cellatt+2),a
+        ld      (cellatt+3),a
+rs_e4:  sla     l                       ; HL = NEXT + y * 64 + x * 2
+        ld      a,l
+        ld      l,0
+        sra     h
+        rr      l
+        sra     h
+        rr      l
+        ld      c,a                     ; x is -1 to 31
+        rla
+        sbc     a,a
+        ld      b,a
         add     hl,bc
-        ld      (hl),e
+        ld      bc,NEXT
+        add     hl,bc
+        push    hl
+        ld      a,(cellatt)
+        call    rs_cell
+        ld      (celldst),de
+        pop     hl
         inc     hl
-        ld      (hl),d
-        ld      a,(cellno)
-        inc     a
-        cp      4
-        jp      nz,rs_bg
+        inc     hl
+        push    hl
+        ld      a,(cellatt+1)
+        call    rs_cell
+        ld      (celldst+2),de
+        pop     hl
+        ld      bc,62
+        add     hl,bc
+        push    hl
+        ld      a,(cellatt+2)
+        call    rs_cell
+        ld      (celldst+4),de
+        pop     hl
+        inc     hl
+        inc     hl
+        ld      a,(cellatt+3)
+        call    rs_cell
+        ld      (celldst+6),de
 
 rs_bank:
         ld      a,3
@@ -763,6 +808,93 @@ rs_bank:
 rs_back:
         ld      a,0
         jp      page
+
+; Make the cell of NEXT at HL ready for a sprite cell whose attribute is A:
+; DE = the composed cell to draw it on, with its colour done, or 0 for none
+rs_none:
+        ld      de,0
+        ret
+rs_cell:
+        or      a
+        jr      z,rs_none
+        ld      c,a
+        inc     l
+        ld      d,(hl)
+        dec     l
+        bit     7,d
+        jr      nz,rs_new
+        ld      e,(hl)                  ; already composed: draw on it again
+        ld      a,e                     ; its attribute is DE >> 3, in DYNATT
+        xor     d
+        and     $F8
+        xor     d
+        rrca
+        rrca
+        rrca
+        ld      l,a
+        ld      h,DYNATT/256
+        ld      b,(hl)
+        jr      rs_mix
+rs_new: ld      a,(dynused)
+        cp      DYNMAX
+        jr      nc,rs_none
+        ld      b,a
+        inc     a
+        ld      (dynused),a
+        ld      a,b                     ; DE = DYN + 8 * the fresh cell's number
+        rlca
+        rlca
+        rlca
+        ld      d,a
+        and     $F8
+        ld      e,a
+        xor     d
+        or      DYN/256
+        ld      d,a
+        ld      a,(hl)                  ; HL = the static one; swap them
+        ld      (hl),e
+        inc     l
+        ld      b,(hl)
+        ld      (hl),d
+        ld      h,b
+        ld      l,a
+        bit     7,c                     ; all of it will be covered?
+        jr      nz,rs_opq
+        set     6,h                     ; see drawcell
+        push    de
+        REPT    8
+        ld      a,(hl)
+        ld      (de),a
+        inc     h
+        inc     e
+        ENDR
+        ld      b,(hl)                  ; its attribute
+        pop     de
+rs_opq: ld      a,(dynused)
+        dec     a
+        ld      l,a
+        ld      h,DYNATT/256
+rs_mix: ld      a,c                     ; the sprite's colour goes on
+        bit     7,a
+        jr      nz,rs_op
+        ld      a,b
+        and     $38
+        or      c
+        ld      b,a                     ; the same INK as PAPER won't do
+        rrca
+        rrca
+        rrca
+        xor     b
+        and     7
+        ld      a,b
+        jr      nz,rs_op
+        and     7
+        ld      a,b
+        jr      z,rs_op                 ; but black is meant to vanish
+        xor     4
+rs_op:  and     $7F
+        ld      (hl),a
+        ret
 
 overlay:                                ; HL = mask, data x 8; DE = cell or 0
         ld      a,d
@@ -783,15 +915,6 @@ ov_go:
         ENDR
         ret
 
-attaddr:                                ; HL >> 3; keeps A, BC, DE
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        ret
-
 ; void r_show(void): bring the screen from SHOWN to NEXT, one cell at a time
         MACRO   CELL
         LOCAL   cdraw, cdraw1, cnext
@@ -803,7 +926,7 @@ attaddr:                                ; HL >> 3; keeps A, BC, DE
         ld      a,(de)
         cp      h
         jr      nz,cdraw1
-        inc     de
+        inc     e
         jr      cnext
 cdraw:  inc     e
 cdraw1: call    drawcell
@@ -812,113 +935,107 @@ cnext:
 
 _r_show:
         push    ix
-        ld      (savesp),sp
         ld      a,(_bank)
         push    af
         ld      a,1
         call    page
         ld      (sh_sp+1),sp
         ld      de,SHOWN
-        ld      ix,$4000                ; IX = this row's left edge
+        ld      ix,$4000                ; the third; and $80 in its lower half
         ld      a,$58
         ld      (dc_att+1),a
         ld      sp,NEXT
-        ld      c,20
-sh_row: ld      b,8
+        ld      b,d                     ; B = D, for drawcell to put it back
 sh_4:   CELL
         CELL
         CELL
         CELL
-        dec     b
+        ld      a,e                     ; four rows are 256 bytes
+        or      a
         jp      nz,sh_4
+        inc     d
+        ld      b,d
         ld      a,ixl
-        add     a,32
+        xor     $80
         ld      ixl,a
-        jr      nc,sh_same
+        jr      nz,sh_same
         ld      a,ixh                   ; into the next third
         add     a,8
         ld      ixh,a
         ld      hl,dc_att+1
         inc     (hl)
 sh_same:
-        dec     c
-        jp      nz,sh_row
+        ld      a,d
+        cp      (SHOWN+1280)/256
+        jp      nz,sh_4
 sh_sp:  ld      sp,0
         pop     af
         call    page
         pop     ix
         ret
 
-; HL = cell, DE = SHOWN's high byte; leaves DE on the next, and keeps BC.
-; Bit 0 of a cell's address marks a flat tile, whose quarters are all alike:
-; one will do for another, which when scrolling is most of the work saved.
+; HL = cell, DE = SHOWN's high byte; B = D; leaves DE on the next, and spoils C.
+; Bit 6 of a static cell's address is clear for a flat tile, whose quarters are
+; all alike: one will do for another, which when scrolling is most of the work
+; saved.
 drawcell:
-        bit     0,l
-        jr      z,dc_go
+        bit     6,h
+        jr      z,dc_flat
+        ld      a,h
+        ld      (de),a
+        rla
+        jr      nc,dc_dyn
+dc_go:  dec     e
+        ld      a,l
+        ld      (de),a
+        ld      c,e
+        ld      a,e                     ; bits 6 to 0 are right as they are
+        rrca
+        or      ixl
+        ld      e,a
+        ld      d,ixh
+        REPT    7
+        ld      a,(hl)
+        ld      (de),a
+        inc     h
+        inc     d
+        ENDR
+        ld      a,(hl)
+        ld      (de),a
+        inc     h
+dc_attr:
+        ld      a,(hl)
+dc_att: ld      d,$58
+        ld      (de),a
+        ld      e,c
+        ld      d,b
+        inc     e
+        inc     e
+        ret
+
+dc_flat:
         ld      a,(de)
         cp      h
-        jr      nz,dc_go
+        jr      nz,dc_new
         dec     e
         ld      a,(de)
         inc     e
         xor     l
-        and     $E7
-        jr      nz,dc_go
-        inc     de
+        and     $FC
+        jr      nz,dc_new
+        inc     e
         ret
-dc_go:  ld      a,h
-        cp      $C0
-        jr      c,dc_dyn
+dc_new: ld      a,h
         ld      (de),a
-        dec     e
-        ld      a,l
-        ld      (de),a
-        push    de
-        res     0,l
-        call    dc_copy
-        and     7
-        or      l
-        rrca
-        rrca
-        rrca
-        ld      l,a
-        ld      a,h
-        rrca
-        rrca
-        rrca
-        and     $1F
-        add     a,$D8
-        ld      h,a
-        ld      a,(hl)
-dc_att: ld      d,$58
-        ld      (de),a
-        pop     de
-        inc     de
-        inc     de
-        ret
+        set     6,h
+        jr      dc_go
 
 dc_dyn: xor     a                       ; a composed cell never matches
         ld      (de),a
         dec     e
-        push    de
-        call    dc_copy
-        call    attaddr
-        ld      a,h
-        add     a,$59
-        ld      h,a
-        ld      a,(dc_att+1)
-        ld      d,a
-        ld      a,(hl)
-        ld      (de),a
-        pop     de
-        inc     de
-        inc     de
-        ret
-
-dc_copy:                                ; HL to the screen; A = H after
+        ld      c,e
         ld      a,e
         rrca
-        and     31
         or      ixl
         ld      e,a
         ld      d,ixh
@@ -930,11 +1047,16 @@ dc_copy:                                ; HL to the screen; A = H after
         ENDR
         ld      a,(hl)
         ld      (de),a
-        ld      a,l
+        ld      a,l                     ; HL >> 3, in DYNATT
+        xor     h
         and     $F8
+        xor     h
+        rrca
+        rrca
+        rrca
         ld      l,a
-        ld      a,h
-        ret
+        ld      h,DYNATT/256
+        jr      dc_attr
 
 ; --------------------------------------------------------------- interrupts
 
@@ -1225,8 +1347,6 @@ _s_ptr:         defw    0
 _s_left:        defb    0
 savesp:         defw    0
 dynused:        defb    0
-cellno:         defb    0
-thisatt:        defb    0
 cellatt:        defs    4
 sprdata:        defw    0
 celldst:        defs    8

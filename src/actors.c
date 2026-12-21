@@ -857,7 +857,7 @@ static void hopper(void)
   if (++a->s == 6) a->s = 0;
 }
 
-static void act(void)
+void act(void)
 {
   u8 t = a->type, frames = kinds[t].frames;
 
@@ -1066,6 +1066,13 @@ static void act(void)
         points(3);
       }
       break;
+    /* those that do nothing, named to make the cases dense enough for zsdcc
+     * to use a jump table: smaller than fifty comparisons and much quicker */
+    case T_FOOTBOT: case T_CAMERA: case T_BROKENWALL: case T_STONEWINDOW:
+    case T_SPIKE: case T_TELE1: case T_TELE2: case T_BRIDGE: case T_FENCE:
+    case T_WINDOW_L: case T_WINDOW_R: case T_NOTE: case T_SCREEN:
+    case T_SPIKES_UP: case T_SPIKES_DOWN: case T_SHOOTWALL:
+      break;
     case T_BALLOON:
       if (++a->f == 9) a->f = 0;
       if (a->s) {
@@ -1088,56 +1095,42 @@ static void act(void)
   }
 }
 
-void actors_act(void)
+/* cur, which hurts or can be picked up, against the hero: for actors_act in
+ * core.asm. Returns whether it is gone. */
+u8 actor_touch(void)
 {
-  actor **v = VIS, *p;
-  u8 n;
-  hero.hurt = 0;
-  for (n = nvis; n; n--) {
-    p = *v++;
-    if (!p->type) continue;
-    cur = *p;
-    if (a->flags & (F_HURT | F_ITEM)) {
-      if (touching(0)) {
-        if (a->flags & F_ITEM) {
-          pick_up();
-          p->type = 0;
-          continue;
-        }
-        a->flags |= F_TOUCH;
-        hero.hurt = 1;
-      } else {
-        a->flags &= ~F_TOUCH;
-      }
+  if (touching(0)) {
+    if (a->flags & F_ITEM) {
+      pick_up();
+      return 1;
     }
-    act();
-    *p = cur;
+    a->flags |= F_TOUCH;
+    hero.hurt = 1;
+  } else {
+    a->flags &= ~F_TOUCH;
   }
+  return 0;
 }
 
 /* ------------------------------------------------------------ drawing */
 
 u8 base_x, base_y;              /* cur's corner in the window */
 
-/* The next sprite, so many cells down (high nibble) and across from the
- * base; nibbles are signed */
-void sprite_at(u8 dyx) __z88dk_fastcall
+/* The next sprite, so many cells down (high byte) and across from the base */
+void sprite_at(u16 dyx) __z88dk_fastcall
 {
-  u8 dx = dyx & 15, dy = dyx >> 4;
-  if (dx & 8) dx |= 0xF0;
-  if (dy & 8) dy |= 0xF0;
-  spr_x = base_x + dx;
-  spr_y = base_y + dy;
+  spr_x = base_x + (u8)dyx;
+  spr_y = base_y + (u8)(dyx >> 8);
   r_sprite();
   spr_id++;
 }
 
 static void quad(void)
 {
-  sprite_at(0x00);
-  sprite_at(0x02);
-  sprite_at(0x20);
-  sprite_at(0x22);
+  sprite_at(AT(0, 0));
+  sprite_at(AT(2, 0));
+  sprite_at(AT(0, 2));
+  sprite_at(AT(2, 2));
 }
 
 /* A static tile at the base, then a tile to the right */
@@ -1151,7 +1144,7 @@ static void tile_right(u16 id) __z88dk_fastcall
   base_x += 2;
 }
 
-static void draw(void)
+void actor_draw(void)
 {
   u8 i, f = a->f;
 
@@ -1169,27 +1162,30 @@ static void draw(void)
       }
       return;
     case T_BELT_LEFT: case T_BELT_RIGHT:
+      if ((u8)(base_y + 1) > 20) return;        /* all of it is off */
       tile_right(0x1C + f);
       for (i = a->w; i > 4; i -= 2) tile_right(0x20 + (f & 1));
       tile_right(0x22 + f);
       return;
     case T_LOOSEFLOOR:
+      if ((u8)(base_y + 1) > 20) return;
       for (i = a->w; i; i -= 2) tile_right((i & 2) ? 77 : 78);
       return;
     case T_BRIDGE:
+      if ((u8)(base_y + 1) > 20) return;
       for (i = a->w; i; i -= 2) tile_right(191);
       return;
     case T_ROCKET:
-      sprite_at(0xA0);
-      sprite_at(0xC0);
+      sprite_at(AT(0, -6));
+      sprite_at(AT(0, -4));
       spr_id--;
-      sprite_at(0xE0);
-      sprite_at(0x00);
-      sprite_at(0x0E);
-      sprite_at(0x02);
+      sprite_at(AT(0, -2));
+      sprite_at(AT(0, 0));
+      sprite_at(AT(-2, 0));
+      sprite_at(AT(2, 0));
       if (a->s) {
         spr_id++;
-        sprite_at(0x20);
+        sprite_at(AT(0, 2));
       }
       return;
     case T_FIRE_RIGHT: case T_FIRE_LEFT:
@@ -1234,8 +1230,8 @@ static void draw(void)
       break;
     case T_FAN_LEFT: case T_FAN_RIGHT:
       spr_id += f << 1;
-      sprite_at(0x00);
-      sprite_at(0x20);
+      sprite_at(AT(0, 0));
+      sprite_at(AT(0, 2));
       return;
     case T_CAMERA:
       f = hero.x > a->x ? 2 : hero.x == a->x;
@@ -1261,9 +1257,9 @@ static void draw(void)
     case T_TELE1: case T_TELE2:
       base_y -= 4;
       for (i = 0; i < 3; i++) {
-        sprite_at(0x0E);
-        sprite_at(0x00);
-        sprite_at(0x02);
+        sprite_at(AT(-2, 0));
+        sprite_at(AT(0, 0));
+        sprite_at(AT(2, 0));
         base_y += 2;
       }
       return;
@@ -1271,13 +1267,13 @@ static void draw(void)
       if (f) spr_id++;
       sprite_at(0);
       spr_id = O(116);
-      sprite_at(0x0E);
-      sprite_at(0x02);
+      sprite_at(AT(-2, 0));
+      sprite_at(AT(2, 0));
       return;
     case T_HOPPER:
       spr_id += a->s < 2 ? 0 : a->s < 4 ? 4 : 2;
-      sprite_at(0x00);
-      sprite_at(0x20);
+      sprite_at(AT(0, 0));
+      sprite_at(AT(0, 2));
       return;
     case T_GNOME:
       if (a->d > 0) f += 2;
@@ -1295,9 +1291,9 @@ static void draw(void)
     case T_BALLOON:
       i = a->s ? 4 : 0;
       spr_id += i;
-      sprite_at(0x00);
+      sprite_at(AT(0, 0));
       spr_id += (f > 5 ? 2 : f > 2 ? 1 : 0) - i;
-      sprite_at(0x20);
+      sprite_at(AT(0, 2));
       return;
     case T_BOUNCER:
       f = 0;                    /* it is where it started */
@@ -1305,20 +1301,18 @@ static void draw(void)
     case T_BOMB:
       if (a->c >= 12) return;
       break;
+    /* the plain ones, named so that zsdcc uses a jump table */
+    case T_FLYBOT: case T_ROBOT: case T_CRAWL_LEFT: case T_CRAWL_RIGHT:
+    case T_CARDDOOR: case T_BROKENWALL: case T_STONEWINDOW: case T_CARDSLOT:
+    case T_FENCE: case T_WINDOW_L: case T_WINDOW_R: case T_NOTE:
+    case T_DOOR_RED: case T_DOOR_RED + 1: case T_DOOR_RED + 2: case T_DOOR_PINK:
+    case T_MINE: case T_SPIKES_UP: case T_SPIKES_DOWN: case T_SHOOTWALL:
+    case T_EXPLOSION: case T_DUST: case T_STEAM: case T_ROBOTGONE:
+    case T_FLASH: case T_BOMBFIRE: case T_BADSHOT_L: case T_BADSHOT_R:
+    case T_SODAFLY:
+      break;
   }
   spr_id += f;
   sprite_at(0);
 }
 
-/* Those behind the hero, or those in front */
-void actors_draw(u8 front) __z88dk_fastcall
-{
-  actor **v = VIS, *p;
-  u8 n;
-  for (n = nvis; n; n--) {
-    p = *v++;
-    if (!p->type || (p->flags & F_FRONT) != front) continue;
-    cur = *p;
-    draw();
-  }
-}

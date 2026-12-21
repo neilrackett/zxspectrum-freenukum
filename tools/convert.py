@@ -16,8 +16,9 @@ web page runs the very same code.
 Bank layout (everything is seen at $C000):
 
   0  empty: the level being played is unpacked here
-  1  static tiles   $C000 384 tiles x 4 cells x 8 bytes, the cells' attributes
-                    from $F000, and the header from $F600
+  1  static tiles   $C000 384 tiles x 4 cells, in blocks of 256 cells and nine
+                    pages: a page to each row, then their attributes; and the
+                    header from $F600
   3  sprites 0-239, 68 bytes each: 4 attributes, then 4 cells x 8 rows of
      mask, data
   4  sprites 240-479
@@ -92,8 +93,7 @@ def _spec_colour(i):
     return SPEC[i & 7], 1 if i & 8 else 0
 
 
-def _dist(a, b):
-    return sum((x - y) ** 2 for x, y in zip(EGA[a], EGA[b]))
+DIST = [[sum((x - y) ** 2 for x, y in zip(a, b)) for b in EGA] for a in EGA]
 
 
 def static_cell(px):
@@ -120,8 +120,8 @@ def static_cell(px):
         for b in cols[i + 1:]:
             if _spec_colour(a)[0] == _spec_colour(b)[0]:
                 continue
-            err = sum(n * min(_dist(c, a), _dist(c, b))
-                      for c, n in count.items())
+            da, db = DIST[a], DIST[b]
+            err = sum(n * min(da[c], db[c]) for c, n in count.items())
             if best is None or err < best[0]:
                 best = (err, a, b)
     if best is None:
@@ -131,7 +131,7 @@ def static_cell(px):
     paper, ink = (a, b) if LUM[a] <= LUM[b] else (b, a)
     rows = bytearray(8)
     for i, p in enumerate(px):
-        if _dist(p, ink) < _dist(p, paper):
+        if DIST[ink][p] < DIST[paper][p]:
             rows[i >> 3] |= 0x80 >> (i & 7)
     pc, pb = _spec_colour(paper)
     ic, ib = _spec_colour(ink)
@@ -241,7 +241,7 @@ def pack(data):
     lit = [(inf, 1, 0, None)] * (n + 1)     # cost, offset, run, before
     mat = [(inf, 1, 0, None)] * (n + 1)
     mat[0] = (-1, 1, 0, None)               # no flag before the first
-    chains = {}
+    running = {}                            # offset: length, of matches
     glen = [0] + [_gamma(k) for k in range(1, n + 2)]
     for i in range(n):
         lc, lo, lrun, _ = lit[i]
@@ -254,40 +254,34 @@ def pack(data):
         elif new < inf:
             lit[i + 1] = (new, mo, 1, i)
         # a match at the last offset, after literals
-        if lc < inf and lo <= i:
+        if lc < inf and lo <= i and (i == lo or data[i - 1] != data[i - 1 - lo]):
             k = 0
-            while i + k < n and k < 200 and data[i + k] == data[i + k - lo]:
+            while i + k < n and data[i + k] == data[i + k - lo]:
                 k += 1
                 c = lc + 1 + glen[k]
                 if c < mat[i + k][0]:
                     mat[i + k] = (c, lo, k, "L")
         # a match somewhere else, after either
         base, prev = (lc, "L") if lc < mc else (mc, "M")
-        key = data[i:i + 2]
-        if len(key) == 2:
-            seen = chains.setdefault(key, [])
-            longest = 1
-            tried = 0
-            for j in reversed(seen):
-                off = i - j
-                # only worth a look if it could be longer, being further
-                if data[j + longest:j + longest + 1] \
-                        == data[i + longest:i + longest + 1]:
-                    k = 2
-                    while i + k < n and k < 200 \
-                            and data[j + k] == data[i + k]:
-                        k += 1
-                    if k > longest:
-                        at = base + 9 + glen[((off - 1) >> 8) + 1]
-                        for m in range(longest + 1, k + 1):
-                            c = at + glen[m - 1]
-                            if c < mat[i + m][0]:
-                                mat[i + m] = (c, off, m, prev)
-                        longest = k
-                tried += 1
-                if tried > 160 or longest >= 40 or i + longest >= n:
-                    break
-            seen.append(i)
+        longest, j, now = 1, i, {}
+        while i + longest < n and longest < 40:
+            # the nearest place before the last that matches for longer
+            j = data.rfind(data[i:i + longest + 1], 0, j + longest)
+            if j < 0:
+                break
+            off = i - j
+            k = running.get(off, 0) - 1
+            if k < 0:                       # a new one, not one going on
+                k = longest + 1
+                while i + k < n and data[j + k] == data[i + k]:
+                    k += 1
+                at = base + 9 + glen[((off - 1) >> 8) + 1]
+                for m in range(longest + 1, k + 1):
+                    c = at + glen[m - 1]
+                    if c < mat[i + m][0]:
+                        mat[i + m] = (c, off, m, prev)
+            now[off] = longest = k
+        running = now
 
     # walk back from the end
     steps = []
@@ -665,13 +659,14 @@ def convert(files, warn=lambda s: None):
     sprites += read_tiles(need("NUMBERS.DN1"), 48, True, "NUMBERS.DN1")[:14]
     assert len(sprites) == NUM_SPRITES
 
-    pixels, attrs = bytearray(), bytearray()
+    static_part = bytearray(HEADER)
     flat = set()                            # those with four cells alike
     for n, t in enumerate(static):
         four = [static_cell(c) for c in cells(t)]
-        for rows, attr in four:
-            pixels += rows
-            attrs.append(attr)
+        for q, (rows, attr) in enumerate(four):
+            block, cell = divmod(n * 4 + q, 256)
+            at = block * 9 * 256 + cell
+            static_part[at:at + 9 * 256:256] = rows + bytes([attr])
         if len(set(four)) == 1:
             flat.add(n)
 
@@ -693,7 +688,7 @@ def convert(files, warn=lambda s: None):
         # always $C000 or more, so bit 14 is free to say which bank
         table.append((0xC000 + slot * SPRITE_SIZE) ^ (0x4000 if bank else 0))
 
-    banks = {1: pixels + attrs, 6: bytearray(), 7: bytearray()}
+    banks = {1: static_part, 6: bytearray(), 7: bytearray()}
     banks[3] = bytearray(b"".join(made[:SPRITES_PER_BANK]))
     banks[4] = bytearray(b"".join(made[SPRITES_PER_BANK:]))
 

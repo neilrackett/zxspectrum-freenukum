@@ -86,10 +86,10 @@ banks:  defb    1,3,4,6,7,0
 size:   defw    0
 msg:    defb    22,11,3,16,7,17,0,"NEEDS A 128K SPECTRUM",0
 
-        SECTION code_user
         SECTION rodata_user
-        SECTION code_compiler
         SECTION rodata_compiler
+        SECTION code_compiler
+        SECTION code_user
         SECTION code_l_sdcc
         SECTION code_l
         SECTION code_math

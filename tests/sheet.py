@@ -22,9 +22,10 @@ for t in list(range(0, 72)) + [191] + list(range(192, 230)) + [257, 269, 270, 38
     ox, oy = n % 32 * 18, n // 32 * 18
     n += 1
     for q in range(4):
-        a = banks[1][0x3000 + t * 4 + q]
+        at = (t * 4 + q >> 8) * 0x900 + (t * 4 + q & 255)
+        a = banks[1][at + 0x800]
         for y in range(8):
-            r = banks[1][t * 32 + q * 8 + y]
+            r = banks[1][at + y * 256]
             for x in range(8):
                 im.putpixel((ox + q % 2 * 8 + x, oy + q // 2 * 8 + y), rgb(
                     a & 7 if r & (128 >> x) else a >> 3 & 7, a & 64))
