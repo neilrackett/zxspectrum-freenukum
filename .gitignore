@@ -1,0 +1,13 @@
+build/
+dist/
+node_modules/
+__pycache__/
+.DS_Store
+.claude
+# Game data never belongs in this repository
+*.DN1
+*.DN2
+*.DN3
+*.SHR
+1duke.zip
+data/

@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Neil Rackett
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Turn a folder of FreeNukum-format data into Spectrum memory banks.
+
+    convert.py <data folder> <output folder>
+
+The input is the layout FreeNukum reads: BACKn, SOLIDn, ANIMn, OBJECTn, MANn
+and NUMBERS (tiles, five bytes to every eight pixels), WORLDALn (levels, a
+128x90 grid of little-endian words) and the two sound files. The output is one
+bankN.bin per 16K bank, which pack.py puts on a tape or in a snapshot.
+
+This module imports nothing outside the standard library and does no I/O but
+through convert(), so the web page can run the very same code.
+
+Bank layout (everything is seen at $C000):
+
+  0  empty: the level being played is unpacked here
+  1  static tiles   $C000 384 tiles x 4 cells x 8 bytes, the cells' attributes
+                    from $F000, and the header from $F600
+  3  sprites 0-239, 68 bytes each: 4 attributes, then 4 cells x 8 rows of
+     mask, data
+  4  sprites 240-479
+  6  levels, title picture, sounds; what does not fit goes after the
+  7  sprites in 3 and 4, or the header in 1
+"""
+
+import os
+import sys
+
+W, H = 128, 90
+TILES = 384
+SPRITES_PER_BANK = 240
+SPRITE_SIZE = 68
+HEADER = 0x3600             # offset in bank 1
+NUM_SPRITES = 516           # ANIM 288, OBJECT 150, hero 64, NUMBERS 14
+NUM_SOUNDS = 44
+MAX_LOCAL = 224             # different tiles in a level: see core.asm
+LEVELS = 13                 # directory entries, 0 unused
+HEADER_SIZE = NUM_SPRITES * 2 + (LEVELS + 2) * 3
+
+HERO = 438                  # first hero sprite in the compact numbering
+NUMB = HERO + 64
+
+SOLID = 192
+SOLID_BLACK = SOLID + 65
+BELT_LEFT = SOLID + 0x1C
+
+SOUND_NAMES = [
+    "PLAYERDEATH", "GETFOODITEM", "COKECANHIT", "GETBALLON", "GETPOWERUP",
+    "BRIDGEXTEND", "PLAYERGUN", "TELEPORT", "PLAYERQUIT", "GETKEY",
+    "BOXEXPLODE", "ENEMYSHOT", "SPECIALITEM", "PLAYERJUMP", "PLAYERLAND",
+    "PLAYERHIT", "GETBONUSOBJ", "HITREACTOR", "SMALLDEATH", "LEVELDONE",
+    "ELEVATOR", "FORCEFIELD", "WALKING", "HIGHSCORE", "CHEATMODE",
+    "STARTGAME", "CLINGHOOKS", "READNOTE", "MONITOR", "ROCKET",
+    "OPENKEYDOOR", "DANDERSIGN", "BOMBEXPLODE", "MINEBOUNCE", "RABBITGONE",
+    "REACTORSND", "GETDUKESND", "HITHEAD", "DOORSND", "BADGUYGOUP",
+    "BADGUYISDED", "HITABREAKER", "TORCHON", "THEND"]
+
+
+class DataError(Exception):
+    """The input is missing something or is not what it claims to be."""
+
+
+# ---------------------------------------------------------------- colour
+
+def _ega(i):
+    b = 0x54 if i & 8 else 0
+    r = (0xA8 if i & 4 else 0) + b
+    g = (0xA8 if i & 2 else 0) + b
+    l = (0xA8 if i & 1 else 0) + b
+    if i == 6:
+        g = 0x54
+    return r, g, l
+
+
+EGA = [_ega(i) for i in range(16)]
+LUM = [0.30 * r + 0.59 * g + 0.11 * b for r, g, b in EGA]
+# EGA's low bits are blue, green, red; the Spectrum's are blue, red, green
+SPEC = [((i & 1) | ((i & 4) >> 1) | ((i & 2) << 1)) for i in range(8)]
+DARK_GREY = 8
+
+
+def _spec_colour(i):
+    """Spectrum colour and brightness for an EGA colour."""
+    if i == DARK_GREY:
+        return 1, 0             # no greys but white: dim blue reads as shade
+    if i == 6:
+        return 6, 0             # brown
+    return SPEC[i & 7], 1 if i & 8 else 0
+
+
+def _dist(a, b):
+    return sum((x - y) ** 2 for x, y in zip(EGA[a], EGA[b]))
+
+
+def static_cell(px):
+    """Eight rows and an attribute for 64 opaque EGA pixels."""
+    count = {}
+    for p in px:
+        count[p] = count.get(p, 0) + 1
+    cols = sorted(count, key=lambda c: -count[c])
+    if len(cols) == 1:
+        c, br = _spec_colour(cols[0])
+        return bytes(8), (br << 6) | (c << 3) | (0 if c else 7)
+    best = None
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            if _spec_colour(a)[0] == _spec_colour(b)[0]:
+                continue
+            err = sum(n * min(_dist(c, a), _dist(c, b))
+                      for c, n in count.items())
+            if best is None or err < best[0]:
+                best = (err, a, b)
+    if best is None:
+        c, br = _spec_colour(cols[0])
+        return bytes(8), (br << 6) | (c << 3)
+    _, a, b = best
+    paper, ink = (a, b) if LUM[a] <= LUM[b] else (b, a)
+    rows = bytearray(8)
+    for i, p in enumerate(px):
+        if _dist(p, ink) < _dist(p, paper):
+            rows[i >> 3] |= 0x80 >> (i & 7)
+    pc, pb = _spec_colour(paper)
+    ic, ib = _spec_colour(ink)
+    return bytes(rows), ((ib | (pb if not ic else 0)) << 6) | (pc << 3) | ic
+
+
+def sprite_cell(px):
+    """(attribute, sixteen mask/data bytes) for 64 pixels, None clear.
+
+    Attribute 0 is an empty cell. Bit 7 marks a cell with no see-through
+    pixels, which brings its own PAPER; any other keeps the background's.
+    """
+    solid = [p for p in px if p is not None]
+    if not solid:
+        return 0, bytes([0xFF, 0] * 8)
+    if len(solid) == 64:
+        rows, attr = static_cell(px)
+        out = bytearray()
+        for r in rows:
+            out += bytes([0, r])
+        return attr | 0x80, bytes(out)
+    weight = {}
+    for p in solid:
+        if p not in (0, DARK_GREY):
+            weight[p] = weight.get(p, 0) + LUM[p] + 30
+    if weight:
+        ink = max(weight, key=weight.get)
+        colour, bright = _spec_colour(ink)
+        floor = 0.45 * max(LUM[p] for p in weight)
+    else:
+        colour, bright, floor = 0, 0, 1
+    out = bytearray()
+    for y in range(8):
+        mask = data = 0
+        for x in range(8):
+            p = px[y * 8 + x]
+            bit = 0x80 >> x
+            if p is None:
+                mask |= bit
+            elif LUM[p] >= floor:
+                data |= bit
+        out += bytes([mask, data])
+    # black alone still needs a non-zero attribute
+    return (0x40 | colour) if (bright or not weight) else (colour or 0x40), \
+        bytes(out)
+
+
+# ---------------------------------------------------------------- tiles
+
+def read_tiles(raw, count, transparent, name):
+    """A list of 16x16 tiles, each 256 pixels, from a tile file."""
+    if len(raw) < 3:
+        raise DataError(f"{name} is too short to be a tile file")
+    width, height = raw[1], raw[2]
+    if (width, height) != (2, 16):
+        raise DataError(f"{name} holds {width * 8}x{height} tiles, not 16x16")
+    size = width * height * 5
+    out = []
+    for n in range(count):
+        at = 3 + n * size
+        chunk = raw[at:at + size]
+        if len(chunk) < size:
+            out.append([None if transparent else 0] * 256)
+            continue
+        px = []
+        for g in range(0, size, 5):
+            t, b, gr, r, br = chunk[g:g + 5]
+            for i in range(7, -1, -1):
+                if transparent and not (t >> i) & 1:
+                    px.append(None)
+                elif not (t >> i) & 1:
+                    px.append(0)
+                else:
+                    px.append(((b >> i) & 1) | (((gr >> i) & 1) << 1)
+                              | (((r >> i) & 1) << 2) | (((br >> i) & 1) << 3))
+        out.append(px)
+    return out
+
+
+def cells(tile):
+    for cy in (0, 8):
+        for cx in (0, 8):
+            yield [tile[(cy + y) * 16 + cx + x]
+                   for y in range(8) for x in range(8)]
+
+
+# ---------------------------------------------------------------- packing
+
+def _gamma(n):
+    """Bits in an interlaced Elias gamma code of n >= 1."""
+    return 2 * n.bit_length() - 1
+
+
+def pack(data):
+    """LZ77 in the style of Einar Saukas's ZX0, unpacked by core.asm.
+
+    Bits come from bytes read when they are wanted, so bytes and bits are
+    interleaved. It starts with literals: a gamma length, then the bytes.
+    After literals: 0, a match at the last offset, or 1, one at a new offset.
+    After a match: 0, literals, or 1, a match at a new offset. A new offset is
+    gamma(high + 1), a low byte, both less one, then gamma(length - 1).
+    """
+    n = len(data)
+    inf = 1 << 30
+    # the cheapest way to have packed i bytes ending with literals (lit) or a
+    # match (mat): cost, last offset, and how the last step was made
+    lit = [(inf, 1, 0, None)] * (n + 1)     # cost, offset, run, before
+    mat = [(inf, 1, 0, None)] * (n + 1)
+    mat[0] = (-1, 1, 0, None)               # no flag before the first
+    chains = {}
+    glen = [0] + [_gamma(k) for k in range(1, n + 2)]
+    for i in range(n):
+        lc, lo, lrun, _ = lit[i]
+        mc, mo = mat[i][:2]
+        # one more literal, on an old run or a new one
+        old = lc + 8 + glen[lrun + 1] - glen[lrun] if lrun else inf
+        new = mc + 1 + glen[1] + 8
+        if old < new:
+            lit[i + 1] = (old, lo, lrun + 1, lit[i][3])
+        elif new < inf:
+            lit[i + 1] = (new, mo, 1, i)
+        # a match at the last offset, after literals
+        if lc < inf and lo <= i:
+            k = 0
+            while i + k < n and k < 200 and data[i + k] == data[i + k - lo]:
+                k += 1
+                c = lc + 1 + glen[k]
+                if c < mat[i + k][0]:
+                    mat[i + k] = (c, lo, k, "L")
+        # a match somewhere else, after either
+        base, prev = (lc, "L") if lc < mc else (mc, "M")
+        key = data[i:i + 2]
+        if len(key) == 2:
+            seen = chains.setdefault(key, [])
+            longest = 1
+            tried = 0
+            for j in reversed(seen):
+                off = i - j
+                # only worth a look if it could be longer, being further
+                if data[j + longest:j + longest + 1] \
+                        == data[i + longest:i + longest + 1]:
+                    k = 2
+                    while i + k < n and k < 200 \
+                            and data[j + k] == data[i + k]:
+                        k += 1
+                    if k > longest:
+                        at = base + 9 + glen[((off - 1) >> 8) + 1]
+                        for m in range(longest + 1, k + 1):
+                            c = at + glen[m - 1]
+                            if c < mat[i + m][0]:
+                                mat[i + m] = (c, off, m, prev)
+                        longest = k
+                tried += 1
+                if tried > 160 or longest >= 40 or i + longest >= n:
+                    break
+            seen.append(i)
+
+    # walk back from the end
+    steps = []
+    i, kind = n, "L" if lit[n][0] < mat[n][0] else "M"
+    while i:
+        if kind == "L":
+            run, start = lit[i][2], lit[i][3]
+            steps.append(("L", start, run, 0))
+            i, kind = start, "M"
+        else:
+            _, off, k, prev = mat[i]
+            steps.append(("M", i - k, k, off))
+            i, kind = i - k, prev
+    steps.reverse()
+
+    out = bytearray()
+    state = [0, 0]                          # where the bits go, how many
+
+    def bit(b):
+        if state[1] == 0:
+            state[0] = len(out)
+            out.append(0)
+            state[1] = 8
+        state[1] -= 1
+        out[state[0]] |= b << state[1]
+
+    def gamma(v):
+        for k in range(v.bit_length() - 2, -1, -1):
+            bit(0)
+            bit((v >> k) & 1)
+        bit(1)
+
+    last, was = 1, None
+    for kind, at, k, off in steps:
+        if kind == "L":
+            if was:
+                bit(0)
+            gamma(k)
+            out += data[at:at + k]
+        elif was == "L" and off == last:
+            bit(0)
+            gamma(k)
+        else:
+            bit(1)
+            gamma(((off - 1) >> 8) + 1)
+            out.append((off - 1) & 255)
+            gamma(k - 1)
+            last = off
+        was = kind
+    return bytes(out)
+
+
+def unpack(data, size):
+    """What core.asm does, for the tests."""
+    out = bytearray()
+    at, bits, left = 0, 0, 0
+
+    def byte():
+        nonlocal at
+        at += 1
+        return data[at - 1]
+
+    def bit():
+        nonlocal bits, left
+        if not left:
+            bits, left = byte(), 8
+        left -= 1
+        return (bits >> left) & 1
+
+    def gamma():
+        v = 1
+        while not bit():
+            v = v * 2 + bit()
+        return v
+
+    off, lit = 1, True
+    while len(out) < size:
+        if lit:
+            for _ in range(gamma()):
+                out.append(byte())
+            if len(out) >= size:
+                break
+            lit = False
+            if not bit():
+                for _ in range(gamma()):
+                    out.append(out[-off])
+                lit = not bit() if len(out) < size else True
+                continue
+        off = (gamma() - 1) * 256
+        off += byte() + 1
+        for _ in range(gamma() + 1):
+            out.append(out[-off])
+        if len(out) < size:
+            lit = not bit()
+    return bytes(out)
+
+
+# ---------------------------------------------------------------- levels
+
+# What stands behind a level object: the tile to its left, or the one above
+LEFT = {0x00, 0x06, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x12, 0x14,
+        0x15, 0x17, 0x18, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x29,
+        0x2a, 0x2d, 0x2e, 0x31, 0x32, 0x33, 0x37, 0x38, 0x39, 0x3a, 0x3b,
+        0x40, 0x41, 0x43, 0x44, 0x45, 0x46, 0x47, 0x4c, 0x4d, 0x4e, 0x4f,
+        0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x59}
+ABOVE = {0x09, 0x0a, 0x16, 0x19, 0x1a, 0x1b, 0x1c, 0x25, 0x2b, 0x2c, 0x57,
+         0x58}
+MAKE_SOLID = {0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x21, 0x2a, 0x36, 0x4c,
+              0x4d, 0x4e, 0x4f}
+NO_ACTOR = {0x02, 0x04, 0x14, 0x26, 0x27, 0x32, 0x42}
+ANIMATED = {4, 8, 12, 16, 20, 24, 28, 32, 33, 34, 35, 36, 40}
+
+# From here on types, which are object numbers and one.
+# These carry a size, or a place in a queue
+EXTENT = {0x04, 0x06, 0x14, 0x1A, 0x2C}
+# Those that act, or are looked for, wherever they are: the rest sleep until
+# the hero is near
+AWAKE = EXTENT | {0x02, 0x08, 0x22, 0x30, 0x31, 0x36, 0x37, 0x44,
+                  0x4D, 0x4E, 0x4F, 0x50}
+# Where the top left corner is, in cells from where the level has them
+OFFSET = {0x0B: (-4, 0), 0x0D: (0, -2), 0x1C: (0, -2), 0x1D: (0, -2),
+          0x23: (0, -2), 0x3C: (0, -2), 0x44: (0, -2)}
+
+# The sprites the engine draws; the files hold a good many it does not
+def _ranges(*spans):
+    return {n for a, b in spans for n in range(a, b + 1)}
+
+
+DRAWN = _ranges((0, 3), (10, 13), (34, 89), (90, 113), (116, 125), (128, 143),
+                (156, 163), (166, 173), (200, 203), (206, 206), (212, 220),
+                (223, 223), (242, 245), (253, 254), (256, 256), (260, 261),
+                (274, 281)) \
+    | {288 + n for n in _ranges(
+        (0, 45), (50, 60), (63, 81), (83, 84), (90, 121), (123, 140),
+        (148, 149))} \
+    | set(range(438, 516))
+
+
+def convert_level(raw, name, warn):
+    """(tile list, packed map and solidity, start x, y, actor records)"""
+    if len(raw) < W * H * 2:
+        raise DataError(f"{name} is {len(raw)} bytes; a level is {W * H * 2}")
+    tiles = [[0] * W for _ in range(H)]
+    solid = [[False] * W for _ in range(H)]
+    actors = []
+    start = None
+    walls = False
+
+    for y in range(H):
+        for x in range(W):
+            at = (y * W + x) * 2
+            t = raw[at] | (raw[at + 1] << 8)
+            if 4 <= t < 0x3000:
+                tiles[y][x] = t >> 5
+                solid[y][x] = t >= 0x1800
+            if t == 0x1800:
+                walls = True
+            elif t == 0x1C00:
+                tiles[y][x] = SOLID_BLACK
+            elif 0x3000 <= t <= 0x3059:
+                k = t & 0xFF
+                if k in LEFT and x:
+                    tiles[y][x] = tiles[y][x - 1]
+                elif k in ABOVE and y:
+                    tiles[y][x] = tiles[y - 1][x]
+                if k in MAKE_SOLID:
+                    solid[y][x] = True
+                if k in (0x02, 0x04):
+                    tiles[y][x] = BELT_LEFT
+                elif k in (0x03, 0x05):
+                    tiles[y][x] = SOLID_BLACK
+                if k == 0x32:
+                    start = (x, y - 1)
+                elif k == 0x13:
+                    # ten balls, following one another
+                    actors += [[k + 1, x, y, n] for n in range(10)]
+                elif k == 0x11:
+                    actors.append([k + 1, x, y - 1, 0])
+                elif k not in NO_ACTOR:
+                    actors.append([k + 1, x, y, 0])
+            elif t >= 0x3000:
+                warn(f"{name}: unknown object {t:#06x} at {x},{y}")
+
+    # the things whose extent depends on what is around them
+    for a in actors:
+        k, x, y = a[0] - 1, a[1], a[2]
+        if k in (0x03, 0x05):                       # belts reach back left
+            n = 1
+            while x - n > 0 and tiles[y][x - n] not in (BELT_LEFT, 0):
+                n += 1
+            tiles[y][x - n] = SOLID_BLACK
+            a[1], a[3] = x - n, n + 1
+        elif k == 0x2b:                             # a mill reaches up
+            n = 1
+            while y - n > 0 and not solid[y - n][x]:
+                n += 1
+            a[2], a[3] = y - n + 1, n
+        elif k == 0x19:                             # a loose floor, right
+            n = 0
+            while x + n < W and not solid[y][x + n]:
+                solid[y][x + n] = True
+                n += 1
+            a[3] = n
+        elif k == 0x24 and y + 1 < H:               # cameras hang on the wall
+            tiles[y][x] = tiles[y + 1][x]
+
+    if start is None:
+        raise DataError(f"{name} has no starting position")
+
+    used = {t for row in tiles for t in row if 2 <= t < TILES} | {0}
+    if walls:
+        used |= {SOLID, SOLID - 1}          # whole, and once shot
+    order = sorted(used)
+    if len(order) > MAX_LOCAL:
+        raise DataError(f"{name} has {len(order)} different tiles, "
+                        f"more than {MAX_LOCAL}")
+    local = {t: i for i, t in enumerate(order)}
+    grid = bytearray()
+    odd = []
+    for y in range(H):
+        for x in range(W):
+            t = tiles[y][x] if tiles[y][x] in local else 0
+            grid.append(local[t])
+            if solid[y][x] != (t >= SOLID):
+                odd.append((x, y))
+    if len(odd) > 255:
+        raise DataError(f"{name} has too many oddly solid places")
+
+    # tiles: how many, the first solid one, each as the step from the last
+    out = bytearray((len(order), sum(t < SOLID for t in order)))
+    last = 0
+    for t in order:
+        out.append(t - last)
+        last = t
+    moving = [local[t] for t in order if t in ANIMATED]
+    out += bytes([len(moving)] + moving)
+    out.append(local[SOLID] if walls else 255)
+    out += bytes(start)
+    # the places whose tile says one thing and their solidity another
+    out.append(len(odd))
+    for x, y in odd:
+        out += bytes((x, y))
+
+    # actors in cells, by type: type, how many, then x, y and perhaps an
+    # extent for each. A type can come more than once. How many of them start
+    # asleep goes first: see actors.c.
+    kinds = {}
+    for k, x, y, extent in actors:
+        x, y = x * 2 + OFFSET.get(k, (0, 0))[0], y * 2 + OFFSET.get(k, (0, 0))[1]
+        kinds.setdefault(k, []).append((max(0, x), max(0, y), extent))
+    asleep = sum(len(v) for k, v in kinds.items() if k not in AWAKE)
+    awake = sum(len(v) for k, v in kinds.items() if k in AWAKE)
+    room = 0x4000 - W * H - W * H // 8 - asleep * 3 - awake * 10
+    if room < 40 * 10:
+        raise DataError(f"{name} has too many objects to fit in memory")
+    out += asleep.to_bytes(2, "little")
+    for k in sorted(kinds):
+        for i in range(0, len(kinds[k]), 255):
+            part = kinds[k][i:i + 255]
+            out += bytes((k, len(part)))
+            for x, y, extent in part:
+                out += bytes((x, y, extent) if k in EXTENT else (x, y))
+    out.append(0)
+    return bytes(out) + pack(bytes(grid))
+
+
+# ---------------------------------------------------------------- sounds
+
+def read_sounds(files):
+    """PC speaker dividers, 11ms a step, as AY tone periods at 50 a second."""
+    found = {}
+    for raw in files:
+        if raw is None:
+            continue
+        if raw[:4] != b"SND\0" or len(raw) < 400:
+            raise DataError("a sound file does not start with SND")
+        heads = []
+        for i in range(1, 25):
+            at = 16 * i
+            heads.append((raw[at] | (raw[at + 1] << 8),
+                          raw[at + 4:at + 16].split(b"\0")[0]
+                          .decode("latin-1").strip()))
+        for (at, name), (end, _) in zip(heads, heads[1:]):
+            if name not in SOUND_NAMES or name in found:
+                continue
+            if at < 400 or end <= at or end > len(raw):
+                continue
+            steps = [raw[k] | (raw[k + 1] << 8) for k in range(at, end - 1, 2)]
+            out = bytearray()
+            for f in range(int((len(steps) * 11 + 19) // 20)):
+                d = steps[min(len(steps) - 1, f * 20 // 11)]
+                p = min(4094, d * 110840 // 1193180)
+                out += bytes((p & 255, p >> 8))
+            found[name] = bytes(out[:400])
+    table = bytearray()
+    body = bytearray()
+    base = NUM_SOUNDS * 2
+    for name in SOUND_NAMES:
+        s = found.get(name)
+        if s is None:
+            table += b"\0\0"
+        else:
+            at = base + len(body)
+            table += bytes((at & 255, at >> 8))
+            body += s + b"\xff\xff"
+    return bytes(table + body), len(found)
+
+
+# ---------------------------------------------------------------- pictures
+
+def picture(raw, name):
+    """A 320x200 picture, four planes one after another, as a screen."""
+    if len(raw) < 32000:
+        raise DataError(f"{name} is {len(raw)} bytes; a picture is 32000")
+    planes = [raw[i * 8000:(i + 1) * 8000] for i in range(4)]
+
+    def pixel(x, y):
+        at, bit = y * 40 + (x >> 3), 7 - (x & 7)
+        return sum(((p[at] >> bit) & 1) << i for i, p in enumerate(planes))
+
+    out = bytearray(6912)
+    for cy in range(24):
+        for cx in range(32):
+            px = [pixel((cx * 8 + x) * 5 // 4, (cy * 8 + y) * 25 // 24)
+                  for y in range(8) for x in range(8)]
+            rows, attr = static_cell(px)
+            at = ((cy & 24) << 8) | ((cy & 7) << 5) | cx
+            for y in range(8):
+                out[at + (y << 8)] = rows[y]
+            out[6144 + cy * 32 + cx] = attr
+    return bytes(out)
+
+
+# ---------------------------------------------------------------- the lot
+
+def convert(files, warn=lambda s: None):
+    """{bank number: bytes} from {upper-case file name: bytes}."""
+
+    def need(name):
+        if name not in files:
+            raise DataError(f"{name} is missing")
+        return files[name]
+
+    static = []
+    for stem in ("BACK", "SOLID"):
+        for i in range(4):
+            name = f"{stem}{i}.DN1"
+            static += read_tiles(need(name), 48, False, name)
+    # tiles 0 and 1 are never drawn: the backdrop showed there
+    static[0] = [0] * 256
+    static[1] = [0] * 256
+
+    sprites = []
+    for i in range(6):
+        sprites += read_tiles(need(f"ANIM{i}.DN1"), 48, True, f"ANIM{i}.DN1")
+    for i in range(3):
+        sprites += read_tiles(need(f"OBJECT{i}.DN1"), 50, True,
+                              f"OBJECT{i}.DN1")
+    man = []
+    for i in range(5):
+        man += read_tiles(need(f"MAN{i}.DN1"), 48, True, f"MAN{i}.DN1")
+    # walking, jumping, falling, standing: 56 tiles; then the hurt pair
+    sprites += man[:0x38] + man[0xB0:0xB8]
+    sprites += read_tiles(need("NUMBERS.DN1"), 48, True, "NUMBERS.DN1")[:14]
+    assert len(sprites) == NUM_SPRITES
+
+    pixels, attrs = bytearray(), bytearray()
+    for t in static:
+        for c in cells(t):
+            rows, attr = static_cell(c)
+            pixels += rows
+            attrs.append(attr)
+
+    # sprites with nothing in them take no room, and nor do repeats
+    table, made, where = [], [], {}
+    for n, t in enumerate(sprites):
+        if n not in DRAWN or all(p is None for p in t):
+            table.append(0)
+            continue
+        parts = [sprite_cell(c) for c in cells(t)]
+        blob = bytes(p[0] for p in parts) + b"".join(p[1] for p in parts)
+        if blob not in where:
+            where[blob] = len(made)
+            made.append(blob)
+        n = where[blob]
+        if n >= 2 * SPRITES_PER_BANK:
+            raise DataError("too many different sprites")
+        bank, slot = divmod(n, SPRITES_PER_BANK)
+        # always $C000 or more, so bit 14 is free to say which bank
+        table.append((0xC000 + slot * SPRITE_SIZE) ^ (0x4000 if bank else 0))
+
+    banks = {1: pixels + attrs, 6: bytearray(), 7: bytearray()}
+    banks[3] = bytearray(b"".join(made[:SPRITES_PER_BANK]))
+    banks[4] = bytearray(b"".join(made[SPRITES_PER_BANK:]))
+
+    blobs = {}
+    for n in range(1, LEVELS):
+        name = f"WORLDAL{n:X}.DN1"
+        if name in files:
+            blobs[n] = convert_level(files[name], name, warn)
+    if 1 not in blobs:
+        raise DataError("WORLDAL1.DN1 is missing")
+    screen = None
+    if "DN.DN1" in files:
+        screen = picture(files["DN.DN1"], "DN.DN1")
+        blobs["title"] = pack(screen)
+    sounds, nsounds = read_sounds(
+        [files.get("DUKE1.DN1"), files.get("DUKE1-B.DN1")])
+    blobs["sounds"] = sounds
+
+    # the biggest first, each into the fullest place that has room: banks 6
+    # and 7 are empty, 3, 4 and 1 have a little over
+    place = {}
+    limit = {1: 0x4000 - HEADER_SIZE, 3: 0x4000, 4: 0x4000, 6: 0x4000,
+             7: 0x4000}
+    tail = bytearray()                      # what follows bank 1's header
+    size = {b: len(banks[b]) for b in limit}
+    for key in sorted(blobs, key=lambda k: -len(blobs[k])):
+        blob = blobs[key]
+        for b in sorted(limit, key=lambda b: limit[b] - size[b]):
+            if size[b] + len(blob) <= limit[b]:
+                if b == 1:
+                    place[key] = (b, 0xC000 + size[b] + HEADER_SIZE)
+                    tail += blob
+                else:
+                    place[key] = (b, 0xC000 + size[b])
+                    banks[b] += blob
+                size[b] += len(blob)
+                break
+        else:
+            raise DataError("the levels, title and sounds do not fit")
+
+    head = bytearray()
+    for v in table:
+        head += bytes((v & 255, v >> 8))
+    for key in list(range(LEVELS)) + ["title", "sounds"]:
+        b, at = place.get(key, (0, 0))
+        head += bytes((b, at & 255, at >> 8))
+    assert len(banks[1]) == HEADER
+    assert len(head) == HEADER_SIZE
+    banks[1] += head + tail
+    assert len(banks[1]) <= 0x4000
+
+    report = {
+        "sprites": len(made), "levels": sorted(k for k in blobs
+                                               if isinstance(k, int)),
+        "sounds": nsounds,
+        "free": sum(limit[b] - size[b] for b in limit),
+        "screen": screen,
+    }
+    return {b: bytes(v) for b, v in banks.items()}, report
+
+
+def main(argv):
+    if len(argv) != 3:
+        raise SystemExit(__doc__.split("\n\n")[1])
+    files = {}
+    for name in os.listdir(argv[1]):
+        path = os.path.join(argv[1], name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                files[name.upper()] = f.read()
+    try:
+        banks, report = convert(files, lambda s: print("warning:", s))
+    except DataError as e:
+        raise SystemExit(f"convert.py: {e}")
+    os.makedirs(argv[2], exist_ok=True)
+    for b, data in banks.items():
+        with open(os.path.join(argv[2], f"bank{b}.bin"), "wb") as f:
+            f.write(data)
+        print(f"bank {b}: {len(data):5} bytes")
+    if report["screen"]:
+        with open(os.path.join(argv[2], "title.scr"), "wb") as f:
+            f.write(report["screen"])
+    print(f"{report['sprites']} sprites, levels {report['levels']}, "
+          f"{report['sounds']} sounds, {report['free']} bytes free")
+
+
+if __name__ == "__main__":
+    main(sys.argv)
