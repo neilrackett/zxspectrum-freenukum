@@ -59,6 +59,7 @@ static u8 load_level(u8 n)
   }
   nanimated = lz_byte();
   for (i = 0; i < nanimated; i++) animated[i] = lz_byte();
+  for (i = lz_byte(); i; i--) XLAT_LO[lz_byte()] |= 1;  /* flat: core.asm */
   wall_tile = lz_byte();
   x = lz_byte();
   y = lz_byte();
@@ -130,7 +131,7 @@ static void draw(void)
 
 static u8 play_level(u8 n)
 {
-  u8 k, was = 0xFF, last, pressed, dead = 0;
+  u8 k, was = 0xFF, last, pressed, dead = 0, skipped = 0;
 
   level = n;
   if (!load_level(n)) return 1;         /* not there: on to the next */
@@ -191,13 +192,20 @@ static u8 play_level(u8 n)
     k -= cam_x;
     if ((u8)(k + 8) > 16)               /* a teleporter: wake everything */
       for (k = 4; k; k--) wake();
-    draw();
+    /* When a busy scene takes too long, every other picture is left out:
+     * the game keeps its speed for longer that way */
+    if (!skipped && (u8)(frames - last) > TICK + 1) {
+      skipped = 1;
+    } else {
+      skipped = 0;
+      draw();
+    }
 
     if (!hero.health && ++dead == 14) return 2;
 
     /* the next tick is four frames after the last, or now if that's gone */
     while ((u8)(frames - last) < TICK) wait_frame();
-    if ((u8)(frames - last) > 2 * TICK) last = frames;
+    if ((u8)(frames - last) > 4 * TICK) last = frames;
     else last += TICK;
   }
   return passed;
@@ -211,9 +219,11 @@ static void screenful(const char *a, const char *b)
   message(b);
 }
 
+u8 first_level = 1;             /* the tests change it */
+
 static void campaign(void)
 {
-  u8 n = 1, r;
+  u8 n = first_level, r;
   hero_t saved;
 
   screenful("SO YOU'RE THE PITIFUL HERO THEY SENT TO STOP ME. I, DR. PROTON, "

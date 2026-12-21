@@ -642,7 +642,7 @@ rs_bg:  ld      (cellno),a
         inc     h
 rs_n1:  ld      a,(hl)
         or      a
-        jr      z,rs_skip
+        jp      z,rs_skip
         ld      (thisatt),a
         ld      a,(cellno)
         call    cellpos
@@ -678,6 +678,7 @@ rs_new: ld      a,(dynused)
         ld      (hl),d
         ld      h,b
         ld      l,c
+        res     0,l                     ; see drawcell
         push    hl
         push    de
         ld      bc,8
@@ -712,6 +713,18 @@ rs_have:
         ld      a,(hl)
         and     $38
         or      b
+        ld      b,a                     ; the same INK as PAPER won't do
+        rrca
+        rrca
+        rrca
+        xor     b
+        and     7
+        ld      a,b
+        jr      nz,rs_op
+        and     7
+        ld      a,b
+        jr      z,rs_op                 ; but black is meant to vanish
+        xor     4
 rs_op:  and     $7F
         ld      (hl),a
         pop     de
@@ -836,29 +849,79 @@ sh_sp:  ld      sp,0
         pop     ix
         ret
 
-drawcell:                               ; HL = cell, DE = SHOWN's high byte
-        push    bc
-        ld      a,h
+; HL = cell, DE = SHOWN's high byte; leaves DE on the next, and keeps BC.
+; Bit 0 of a cell's address marks a flat tile, whose quarters are all alike:
+; one will do for another, which when scrolling is most of the work saved.
+drawcell:
+        bit     0,l
+        jr      z,dc_go
+        ld      a,(de)
+        cp      h
+        jr      nz,dc_go
+        dec     e
+        ld      a,(de)
+        inc     e
+        xor     l
+        and     $E7
+        jr      nz,dc_go
+        inc     de
+        ret
+dc_go:  ld      a,h
         cp      $C0
-        ld      b,$D8                   ; from cell>>3 to its attribute
-        jr      nc,dc_st
-        ld      b,$59
-        xor     a                       ; a composed cell never matches
-dc_st:  ld      (de),a
+        jr      c,dc_dyn
+        ld      (de),a
         dec     e
         ld      a,l
         ld      (de),a
-        ld      a,e
-        inc     de
-        inc     de
         push    de
+        res     0,l
+        call    dc_copy
+        and     7
+        or      l
+        rrca
+        rrca
+        rrca
+        ld      l,a
+        ld      a,h
+        rrca
+        rrca
+        rrca
+        and     $1F
+        add     a,$D8
+        ld      h,a
+        ld      a,(hl)
+dc_att: ld      d,$58
+        ld      (de),a
+        pop     de
+        inc     de
+        inc     de
+        ret
+
+dc_dyn: xor     a                       ; a composed cell never matches
+        ld      (de),a
+        dec     e
+        push    de
+        call    dc_copy
+        call    attaddr
+        ld      a,h
+        add     a,$59
+        ld      h,a
+        ld      a,(dc_att+1)
+        ld      d,a
+        ld      a,(hl)
+        ld      (de),a
+        pop     de
+        inc     de
+        inc     de
+        ret
+
+dc_copy:                                ; HL to the screen; A = H after
+        ld      a,e
         rrca
         and     31
         or      ixl
         ld      e,a
         ld      d,ixh
-        ld      c,l
-        push    hl
         REPT    7
         ld      a,(hl)
         ld      (de),a
@@ -867,16 +930,10 @@ dc_st:  ld      (de),a
         ENDR
         ld      a,(hl)
         ld      (de),a
-        pop     hl
-        call    attaddr
+        ld      a,l
+        and     $F8
+        ld      l,a
         ld      a,h
-        add     a,b
-        ld      h,a
-        ld      a,(hl)
-dc_att: ld      d,$58
-        ld      (de),a
-        pop     de
-        pop     bc
         ret
 
 ; --------------------------------------------------------------- interrupts

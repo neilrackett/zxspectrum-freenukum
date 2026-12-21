@@ -139,3 +139,30 @@ class Spectrum:
                     px[c * 8 + i, y] = (v * (k >> 1 & 1), v * (k >> 2 & 1),
                                         v * (k & 1))
         im.resize((256 * scale, 192 * scale), 0).save(path)
+
+    # ---- the game
+    def play(self, level=1, image=None):
+        """Start a snapshot at a level, and stop on its first tick."""
+        image = image or os.path.join(ROOT, "dist", "freenukum.z80")
+        with open(image, "rb") as f:
+            self.z80(f.read())
+        self.poke("_first_level", level)
+        for _ in range(80):
+            self.run(6, "SPACE")
+            for _ in range(6):
+                self.run(1)
+                if self.peek("_playing"):
+                    return self
+        raise AssertionError(f"level {level} did not start")
+
+    def ticks(self, n, *held):
+        """Play on for n ticks; returns the frames they took."""
+        watch = self.var("watch", ctypes.c_uint16)
+        hits = self.var("watch_hits", ctypes.c_uint32)
+        watch.value = self.symbols["_a_scan"]
+        hits.value = 0
+        frames = 0
+        while hits.value < n and self.peek("_playing") and frames < n * 12:
+            self.run(1, *held)
+            frames += 1
+        return frames

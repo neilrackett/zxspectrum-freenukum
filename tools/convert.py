@@ -84,7 +84,7 @@ DARK_GREY = 8
 def _spec_colour(i):
     """Spectrum colour and brightness for an EGA colour."""
     if i == DARK_GREY:
-        return 1, 0             # no greys but white: dim blue reads as shade
+        return 0, 0             # nearest is black: static_cell stipples it
     if i == 6:
         return 6, 0             # brown
     return SPEC[i & 7], 1 if i & 8 else 0
@@ -96,6 +96,16 @@ def _dist(a, b):
 
 def static_cell(px):
     """Eight rows and an attribute for 64 opaque EGA pixels."""
+    if DARK_GREY in px and all(p in (0, DARK_GREY) for p in px):
+        # nothing but shade: a sparse stipple, that sprites stand out from
+        flat = 0 not in px
+        rows = bytearray(8)
+        for i, p in enumerate(px):
+            x, y = i & 7, i >> 3
+            on = (x + 2 * y) % 4 == 0 and not y & 1 if flat else not (x + y) & 1
+            if p and on:
+                rows[y] |= 0x80 >> x
+        return bytes(rows), 1
     count = {}
     for p in px:
         count[p] = count.get(p, 0) + 1
@@ -414,7 +424,7 @@ DRAWN = _ranges((0, 3), (10, 13), (34, 89), (90, 113), (116, 125), (128, 143),
     | set(range(438, 516))
 
 
-def convert_level(raw, name, warn):
+def convert_level(raw, name, warn, flat=()):
     """(tile list, packed map and solidity, start x, y, actor records)"""
     if len(raw) < W * H * 2:
         raise DataError(f"{name} is {len(raw)} bytes; a level is {W * H * 2}")
@@ -512,6 +522,8 @@ def convert_level(raw, name, warn):
         last = t
     moving = [local[t] for t in order if t in ANIMATED]
     out += bytes([len(moving)] + moving)
+    same = [local[t] for t in order if t in flat and t not in ANIMATED]
+    out += bytes([len(same)] + same)
     out.append(local[SOLID] if walls else 255)
     out += bytes(start)
     # the places whose tile says one thing and their solidity another
@@ -643,11 +655,14 @@ def convert(files, warn=lambda s: None):
     assert len(sprites) == NUM_SPRITES
 
     pixels, attrs = bytearray(), bytearray()
-    for t in static:
-        for c in cells(t):
-            rows, attr = static_cell(c)
+    flat = set()                            # those with four cells alike
+    for n, t in enumerate(static):
+        four = [static_cell(c) for c in cells(t)]
+        for rows, attr in four:
             pixels += rows
             attrs.append(attr)
+        if len(set(four)) == 1:
+            flat.add(n)
 
     # sprites with nothing in them take no room, and nor do repeats
     table, made, where = [], [], {}
@@ -675,7 +690,7 @@ def convert(files, warn=lambda s: None):
     for n in range(1, LEVELS):
         name = f"WORLDAL{n:X}.DN1"
         if name in files:
-            blobs[n] = convert_level(files[name], name, warn)
+            blobs[n] = convert_level(files[name], name, warn, flat)
     if 1 not in blobs:
         raise DataError("WORLDAL1.DN1 is missing")
     screen = None
