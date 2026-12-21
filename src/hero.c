@@ -175,9 +175,12 @@ void shots_clear(void)
 /* Is there a wall there that stops a shot? Some of them break. */
 static u8 wall(u8 x, u8 y)
 {
+  u8 *p, w = wall_tile;
   if (!SOLID(x, y)) return 0;
-  if (wall_tile != 255 && TILE_AT(x, y) == wall_tile) {
-    TILE_AT(x, y) = wall_tile - 1;      /* its rubble is the tile before */
+  p = &TILE_AT(x, y);
+  /* by way of w: zsdcc stores to wall_tile, not *p, given the chance */
+  if (w == *p && w != 255) {
+    *p = --w;                           /* its rubble is the tile before */
     make_solid(x, y, 0);
     snd_play(S_HITABREAKER);
     hero_score(10);

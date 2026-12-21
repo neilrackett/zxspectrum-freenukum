@@ -610,22 +610,24 @@ static void use(void)
   }
 }
 
-/* Returns whether there was anything to use */
+/* Returns whether there was anything to use: what the hero is at, or failing
+ * that what is next to them */
 u8 use_any(void)
 {
-  actor **v = VIS, *p;
-  u8 n;
-  for (n = nvis; n; n--) {
-    p = *v++;
-    if (!p->type || !(p->flags & F_USE)) continue;
-    cur = *p;
-    if (a->type == T_LIFT && a->x != hero.x) continue;
-    if (!touching(1)) continue;
-    using = p;
-    use();
-    *p = cur;
-    return 1;
-  }
+  actor **v, *p;
+  u8 n, grow;
+  for (grow = 0; grow < 2; grow++)
+    for (v = VIS, n = nvis; n; n--) {
+      p = *v++;
+      if (!p->type || !(p->flags & F_USE)) continue;
+      cur = *p;
+      if (a->type == T_LIFT && a->x != hero.x) continue;
+      if (!touching(grow)) continue;
+      using = p;
+      use();
+      *p = cur;
+      return 1;
+    }
   return 0;
 }
 

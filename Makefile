@@ -51,3 +51,7 @@ $(DIST)/$(NAME).tap: $(BUILD)/engine.bin $(BUILD)/banks/bank1.bin tools/pack.py 
 
 clean:
 	rm -rf $(BUILD) $(DIST)
+
+# On the host, not in the container: it has no ROMs or data to test with
+test:
+	cd tests && python3 -m unittest -v

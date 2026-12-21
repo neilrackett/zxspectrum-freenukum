@@ -19,14 +19,18 @@ for _row, _names in enumerate((
         KEYS[_name] = (_row, 1 << _bit)
 
 
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def roms():
     """The 128's ROMs, from Fuse or from $SPECTRUM_ROMS; None if not found."""
     for d in (os.environ.get("SPECTRUM_ROMS"),
               "/Applications/Fuse.app/Contents/Resources",
               "/usr/share/spectrum-roms", "/usr/share/fuse"):
         if d and os.path.isfile(os.path.join(d, "128-0.rom")):
-            return [open(os.path.join(d, f"128-{i}.rom"), "rb").read()
-                    for i in (0, 1)]
+            return [read(os.path.join(d, f"128-{i}.rom")) for i in (0, 1)]
     return None
 
 
@@ -57,7 +61,7 @@ class Spectrum:
     def map(self, path):
         if os.path.exists(path):
             for m in re.finditer(r"^(\w+)\s*=\s*\$([0-9A-F]+)",
-                                 open(path).read(), re.M):
+                                 read(path).decode(), re.M):
                 self.symbols[m.group(1)] = int(m.group(2), 16)
 
     def var(self, name, kind=ctypes.c_uint8):

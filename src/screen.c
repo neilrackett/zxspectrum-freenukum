@@ -122,8 +122,11 @@ void hud_frame(void)
   text(1, 23, 0x45, "LIFE");
   text(18, 21, 0x45, "POWER");
   text(18, 23, 0x45, "ITEMS");
-  text(1, 22, 0x41, "LEVEL");
-  number(8, 22, 0x41, level == 2 ? 0 : level > 2 ? level - 1 : 1, 2);
+  /* the second is the corridor between the others */
+  if (level != 2) {
+    text(1, 22, 0x45, "LEVEL");
+    number(7, 22, 0x46, level > 2 ? level - 1 : 1, 2);
+  }
   hud_dirty = HUD_ALL;
 }
 

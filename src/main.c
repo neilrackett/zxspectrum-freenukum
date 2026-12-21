@@ -131,7 +131,7 @@ static void draw(void)
 
 static u8 play_level(u8 n)
 {
-  u8 k, was = 0xFF, last, pressed, dead = 0, skipped = 0;
+  u8 k, i, was = 0xFF, last, pressed, dead = 0, skipped = 0;
 
   level = n;
   if (!load_level(n)) return 1;         /* not there: on to the next */
@@ -188,9 +188,11 @@ static u8 play_level(u8 n)
     clock++;
     animate_tiles();
     k = cam_x;
+    i = cam_y;
     camera();
     k -= cam_x;
-    if ((u8)(k + 8) > 16)               /* a teleporter: wake everything */
+    i -= cam_y;
+    if ((u8)(k + 8) > 16 || (u8)(i + 8) > 16)   /* a teleporter */
       for (k = 4; k; k--) wake();
     /* When a busy scene takes too long, every other picture is left out:
      * the game keeps its speed for longer that way */
