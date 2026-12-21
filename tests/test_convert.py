@@ -9,7 +9,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import convert  # noqa: E402
+import names  # noqa: E402
 import pack  # noqa: E402
+from spectrum import read, unrle  # noqa: E402
 
 
 def tiles(n, count):
@@ -107,15 +109,28 @@ class Output(unittest.TestCase):
     def test_rle(self):
         rnd = random.Random(5)
         raw = bytes(rnd.choice((0, 0, 0, 0xED, 0xED, 7)) for _ in range(4000))
-        packed, out, i = pack._rle(raw), bytearray(), 0
-        while i < len(packed):
-            if packed[i:i + 2] == b"\xed\xed":
-                out += bytes([packed[i + 3]]) * packed[i + 2]
-                i += 4
-            else:
-                out.append(packed[i])
-                i += 1
-        self.assertEqual(bytes(out), raw)
+        self.assertEqual(unrle(pack._rle(raw)), raw)
+
+
+class Agreement(unittest.TestCase):
+    """Numbers that the C, the assembly and the Python each have to know."""
+
+    def test_header(self):
+        self.assertEqual(names.define("NSPRITES"), convert.NUM_SPRITES)
+        self.assertEqual(names.define("HEADER"), 0xC000 + convert.HEADER)
+        self.assertEqual(names.define("DIR_TITLE"), convert.LEVELS)
+        self.assertEqual(names.define("DIR_SOUND"), convert.LEVELS + 1)
+        self.assertEqual(list(vars(names.enum("S_"))), convert.SOUND_NAMES)
+
+    def test_core(self):
+        core = read(os.path.join(names.SRC, "core.asm")).decode()
+        hurt = names.struct("hero_t")["hurt"]
+        self.assertIn(f"(_hero+{hurt}),a", core)
+        touched = names.define("F_HURT") | names.define("F_ITEM")
+        self.assertRegex(core, rf"and +\${touched:02X} +; F_HURT, F_ITEM")
+        self.assertRegex(core,
+                         rf"and +\${names.define('F_FRONT'):02X} +; F_FRONT")
+        self.assertEqual(names.struct("actor")[None], 10)
 
 
 if __name__ == "__main__":

@@ -20,12 +20,8 @@ static shot shots[NSHOTS];
 
 void hero_enter(u8 x, u8 y)
 {
-  u8 *p = &hero.walking;
-  while (p <= &hero.letter) {
-    if (p != &hero.health && p != &hero.firepower && p != &hero.inventory)
-      *p = 0;
-    p++;
-  }
+  u8 *p;
+  for (p = &hero.walking; p <= &hero.letter; p++) *p = 0;
   hero.x = x;
   hero.y = y;
   hero.dir = 1;
@@ -45,19 +41,12 @@ static u8 blocked(u8 x, u8 y)
   return SOLID(x, y) || SOLID(x + 1, y);
 }
 
-static void set_flying(void)
-{
-  if (!hero.flying) {
-    hero.counter = (hero.inventory & INV_BOOT) ? 7 : 6;
-    hero.vspeed = 2;
-    hero.flying = 1;
-  }
-}
-
 void hero_jump(void)
 {
-  if (!hero.flying) snd_play(S_PLAYERJUMP);
-  set_flying();
+  if (hero.flying) return;
+  snd_play(S_PLAYERJUMP);
+  hero.flying = 1;
+  hero.counter = (hero.inventory & INV_BOOT) ? 7 : 6;
 }
 
 void hero_health(s8 by) __z88dk_fastcall
@@ -122,9 +111,9 @@ void hero_act(void)
     }
     hero.flying = 0;
     hero.counter = 0;
-  } else if (!hero.counter) {
-    set_flying();
-    hero.counter = 0;
+  } else if (!hero.flying) {            /* off an edge */
+    hero.flying = 1;
+    hero.vspeed = 2;
   }
 
   if (hero.walking && hero.moved && !hero.flying) snd_play(S_WALKING);
@@ -158,10 +147,7 @@ void hero_draw(void)
   if (hero.immune == 16) spr_id = hero.dir < 0 ? HERO + 0x38 : HERO + 0x3C;
   base_x = hero.x - 1 - cam_x;
   base_y = hero.y - cam_y;
-  sprite_at(AT(0, 0));
-  sprite_at(AT(2, 0));
-  sprite_at(AT(0, 2));
-  sprite_at(AT(2, 2));
+  quad();
 }
 
 /* ------------------------------------------------------------- shots */

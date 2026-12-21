@@ -9,6 +9,7 @@
 #include "game.h"
 
 u8 nvis;
+u16 stay;
 static actor *using;            /* what up is being held on */
 
 /* The actor whose turn it is, copied out of the table and back again. At a
@@ -21,68 +22,69 @@ static actor made;
 typedef struct {
   u8 flags, w, h;               /* cells */
   u16 sprite;
-  u8 frames;
+  u8 frames;                    /* or for a box, the type of what it holds */
 } kind;
 
-#define BOX(n)  { F_SHOT | F_BOX, 2, 2, O(n), 1 }
+#define BOX(n, holds) { F_SHOT | F_BOX, 2, 2, O(n), holds }
 #define ITEM(n, f) { F_ITEM, 2, 2, O(n), f }
 #define NONE    { 0, 2, 2, 0, 1 }
 
 /* by type, from 1 */
 static const kind kinds[T_COUNT] = {
   NONE,
-  BOX(0),                                       /* 01 grey box, empty */
+  BOX(0, 0),                                    /* 01 grey box, empty */
   { F_USE | F_ALWAYS, 2, 2, O(5), 1 },          /* 02 lift */
   NONE,
   { F_ALWAYS, 2, 2, 0, 4 },                     /* 04 belt, left */
   NONE,
   { F_ALWAYS, 2, 2, 0, 4 },                     /* 06 belt, right */
-  BOX(0),                                       /* 07 boots */
+  BOX(0, T_BOOTS),                              /* 07 boots */
   { F_SHOT | F_ALWAYS, 2, 2, O(11), 1 },        /* 08 rocket */
-  BOX(0),                                       /* 09 clamps */
+  BOX(0, T_CLAMPS),                             /* 09 clamps */
   { F_FRONT, 6, 2, O(24), 1 },                  /* 0A fire to the right */
   { F_FRONT, 6, 2, O(29), 1 },                  /* 0B fire to the left */
   { F_HURT | F_SHOT, 2, 2, A(0), 4 },           /* 0C flying bot */
   { 0, 4, 4, A(10), 1 },                        /* 0D foot bot */
   { F_HURT | F_SHOT | F_FRONT, 4, 2, A(34), 4 }, /* 0E tank bot */
   { F_HURT | F_SHOT, 2, 2, A(48), 4 },          /* 0F fire wheel */
-  BOX(0),                                       /* 10 gun */
+  BOX(0, T_GUN),                                /* 10 gun */
   { F_HURT | F_SHOT | F_FRONT, 2, 2, A(80), 3 }, /* 11 robot */
   { F_USE, 4, 4, A(96), 1 },                    /* 12 exit */
-  BOX(0),                                       /* 13 bomb */
+  BOX(0, T_BOMB),                               /* 13 bomb */
   { F_HURT | F_SHOT | F_FRONT | F_ALWAYS, 2, 2, A(122), 1 }, /* 14 snake */
   NONE,
-  BOX(101),                                     /* 16 soda */
+  BOX(101, T_SODA),                             /* 16 soda */
   { F_HURT | F_SHOT | F_FRONT, 2, 2, A(136), 4 }, /* 17 crawler, left */
   { F_HURT | F_SHOT | F_FRONT, 2, 2, A(140), 4 }, /* 18 crawler, right */
-  BOX(101),                                     /* 19 chicken */
+  BOX(101, T_CHICKEN),                          /* 19 chicken */
   { F_ALWAYS, 2, 2, 0, 1 },                     /* 1A loose floor */
   { F_HURT | F_FRONT, 2, 2, O(50), 4 },         /* 1B laser */
   { F_SHOT, 2, 4, A(156), 4 },                  /* 1C fan blowing left */
   { F_SHOT, 2, 4, A(156), 4 },                  /* 1D fan blowing right */
-  BOX(100), BOX(100), BOX(100),                 /* 1E ball, joystick, disk */
-  BOX(0),                                       /* 21 glove */
+  BOX(100, T_BALL), BOX(100, T_JOY), BOX(100, T_DISK), /* 1E ball... disk */
+  BOX(0, T_GLOVE),                              /* 21 glove */
   { 0, 2, 2, O(65), 4 },                        /* 22 card door */
   { F_HURT | F_SHOT, 4, 4, A(166), 2 },         /* 23 helicopter */
-  BOX(100),                                     /* 24 balloon */
+  BOX(100, T_BALLOON),                          /* 24 balloon */
   { F_SHOT, 2, 2, A(200), 1 },                  /* 25 camera */
   { 0, 2, 2, A(203), 1 },                       /* 26 broken wall */
   NONE, NONE,
   { 0, 2, 2, A(206), 1 },                       /* 29 window in stone */
-  BOX(0),                                       /* 2A full life */
+  BOX(0, T_LIFE),                               /* 2A full life */
   { F_SHOT | F_FRONT, 4, 2, O(83), 1 },         /* 2B falling sign */
   { F_SHOT | F_ALWAYS, 2, 2, O(90), 5 },        /* 2C mill */
   { F_HURT | F_FRONT, 2, 2, O(95), 1 },         /* 2D spike */
-  BOX(100), BOX(100),                           /* 2E flag, radio */
+  BOX(100, T_FLAG), BOX(100, T_RADIO),          /* 2E flag, radio */
   { F_USE | F_FRONT, 2, 2, A(212), 1 },         /* 30 teleporter */
   { F_USE | F_FRONT, 2, 2, A(212), 1 },         /* 31 teleporter */
   { F_HURT | F_SHOT, 2, 2, A(223), 1 },         /* 32 bouncing mine */
   NONE,
-  BOX(0),                                       /* 34 access card */
+  BOX(0, T_CARD),                               /* 34 access card */
   { F_USE, 2, 2, O(105), 8 },                   /* 35 card slot */
   { F_USE | F_ALWAYS, 2, 2, O(114), 4 },        /* 36 glove slot */
   { F_ALWAYS, 2, 2, 0, 1 },                     /* 37 bridge */
-  BOX(0), BOX(0), BOX(0), BOX(0),               /* 38 letters */
+  BOX(0, T_LETTER1), BOX(0, T_LETTER2),         /* 38 letters */
+  BOX(0, T_LETTER3), BOX(0, T_LETTER4),
   { F_HURT | F_SHOT, 2, 4, A(116), 1 },         /* 3C hopper */
   { F_HURT | F_SHOT, 2, 2, A(242), 2 },         /* 3D gnome */
   { 0, 2, 2, A(256), 1 },                       /* 3E fence */
@@ -94,8 +96,8 @@ static const kind kinds[T_COUNT] = {
   { F_HURT | F_SHOT | F_ALWAYS, 4, 4, A(274), 2 }, /* 44 the boss */
   { F_ITEM, 2, 2, O(124), 1 }, { F_ITEM, 2, 2, O(125), 1 },     /* 45 keys */
   { F_ITEM, 2, 2, O(126), 1 }, { F_ITEM, 2, 2, O(127), 1 },
-  { F_USE, 2, 2, O(137), 1 }, { F_USE, 2, 2, O(138), 1 },       /* 49 holes */
-  { F_USE, 2, 2, O(139), 1 }, { F_USE, 2, 2, O(140), 1 },
+  { F_USE, 2, 2, O(137), 4 }, { F_USE, 2, 2, O(138), 4 },       /* 49 holes */
+  { F_USE, 2, 2, O(139), 4 }, { F_USE, 2, 2, O(140), 4 },
   { 0, 2, 2, O(128), 1 }, { 0, 2, 2, O(128), 1 },               /* 4D doors */
   { 0, 2, 2, O(128), 1 }, { 0, 2, 2, O(128), 1 },
   ITEM(58, 1),                                  /* 51 ball */
@@ -105,25 +107,23 @@ static const kind kinds[T_COUNT] = {
   { F_HURT, 2, 2, A(223), 1 },                  /* 58 mine */
   { F_HURT | F_FRONT, 2, 2, O(148), 1 },        /* 59 spikes up */
   { F_HURT | F_FRONT, 2, 2, O(149), 1 },        /* 5A spikes down */
-  NONE,
-  NONE, NONE, NONE, NONE,
-  { 0, 2, 2, A(42), 6 },                        /* 60 explosion */
-  { F_FRONT, 2, 2, O(19), 5 },                  /* 61 dust */
-  { F_FRONT, 2, 2, O(34), 5 },                  /* 62 steam */
-  { F_FRONT, 2, 2, A(83), 7 },                  /* 63 robot going */
-  { F_FRONT, 2, 2, A(90), 6 },                  /* 64 flash */
-  { F_HURT, 2, 2, A(90), 6 },                   /* 65 bomb fire */
-  { 0, 2, 2, A(112), 2 },                       /* 66 bomb */
-  { F_FRONT, 2, 2, O(1), 1 },                   /* 67 spark */
-  { F_FRONT, 2, 2, NUMB, 2 },                   /* 68 points */
-  { F_HURT, 2, 2, O(39), 1 },                   /* 69 bad shot, left */
-  { F_HURT, 2, 2, O(41), 1 },                   /* 6A bad shot, right */
-  { 0, 2, 2, A(132), 4 },                       /* 6B soda in flight */
-  { F_SHOT, 2, 4, O(69), 1 },                   /* 6C balloon */
-  ITEM(45, 1),                                  /* 6D two chickens */
-  ITEM(10, 1), ITEM(18, 1), ITEM(43, 1), ITEM(63, 1), /* 6E boots... glove */
-  ITEM(74, 8), ITEM(64, 1),                     /* 72 life, card */
-  ITEM(118, 1), ITEM(119, 1), ITEM(120, 1), ITEM(121, 1) /* 74 letters */
+  { 0, 2, 2, A(42), 6 },                        /* 5B explosion */
+  { F_FRONT, 2, 2, O(19), 5 },                  /* 5C dust */
+  { F_FRONT, 2, 2, O(34), 5 },                  /* 5D steam */
+  { F_FRONT, 2, 2, A(83), 7 },                  /* 5E robot going */
+  { F_FRONT, 2, 2, A(90), 6 },                  /* 5F flash */
+  { F_HURT, 2, 2, A(90), 6 },                   /* 60 bomb fire */
+  { 0, 2, 2, A(112), 2 },                       /* 61 bomb */
+  { F_FRONT, 2, 2, O(1), 1 },                   /* 62 spark */
+  { F_FRONT, 2, 2, NUMB, 2 },                   /* 63 points */
+  { F_HURT, 2, 2, O(39), 1 },                   /* 64 bad shot, left */
+  { F_HURT, 2, 2, O(41), 1 },                   /* 65 bad shot, right */
+  { 0, 2, 2, A(132), 4 },                       /* 66 soda in flight */
+  { F_SHOT, 2, 4, O(69), 9 },                   /* 67 balloon */
+  ITEM(45, 1),                                  /* 68 two chickens */
+  ITEM(10, 1), ITEM(18, 1), ITEM(43, 1), ITEM(63, 1), /* 69 boots... glove */
+  ITEM(74, 8), ITEM(64, 1),                     /* 6D life, card */
+  ITEM(118, 1), ITEM(119, 1), ITEM(120, 1), ITEM(121, 1) /* 6F letters */
 };
 
 /* ---------------------------------------------------------- helpers */
@@ -159,12 +159,9 @@ static u8 doze(void)
   actor *p;
   sleeper *s = SLEEPERS;
   u8 any = 0;
-  for (p = ACTORS; (u16)p < scan_end; p++) {
-    if (!p->type || p->s || (p->flags & F_ALWAYS)) continue;
+  for (p = (actor *)stay; (u16)p < scan_end; p++) {
+    if (!p->type || p->s) continue;
     if (p->type >= T_EXPLOSION && !(p->flags & F_ITEM)) continue;
-    if (p->type == T_BOUNCER || p->type == T_LOOSEFLOOR) continue;
-    if ((u8)(p->type - T_DOOR_RED) < 4 || p->type == T_CARDDOOR
-        || p->type == T_TELE1 || p->type == T_TELE2) continue;
     if ((u8)(p->x - cam_x + 16) < 64 && (u8)(p->y - cam_y + 16) < 52)
       continue;
     while (s->type) s++;
@@ -211,6 +208,18 @@ static void here(u8 type) __z88dk_fastcall
   spawn(type, a->x, a->y);
 }
 
+/* The same, and cur is gone */
+static void become(u8 type) __z88dk_fastcall
+{
+  a->type = 0;
+  here(type);
+}
+
+static void next_frame(void)
+{
+  if (++a->f >= kinds[a->type].frames) a->f = 0;
+}
+
 /* Four from the middle of cur; the ST throws up to twenty */
 static void sparks(void)
 {
@@ -227,7 +236,7 @@ static void sparks(void)
 }
 
 /* n: 100, 200, 500, 1000, 2000, 5000, 10000 */
-static const u16 worth[] = { 100, 200, 500, 1000, 2000, 5000, 10000 };
+static const u16 amounts[] = { 100, 200, 500, 1000, 2000, 5000, 10000 };
 static void points(u8 n) __z88dk_fastcall
 {
   actor *p = spawn(T_SCORE, a->x, a->y);
@@ -235,7 +244,7 @@ static void points(u8 n) __z88dk_fastcall
     p->s = n << 1;
     p->c = 40;
   }
-  hero_score(worth[n]);
+  hero_score(amounts[n]);
 }
 
 /* ------------------------------------------------------ level objects */
@@ -266,6 +275,7 @@ void spawn_from_level(u8 type, u8 x, u8 y, u8 param)
       break;
     case T_BOUNCER:
       a->f = a->y;
+      a->s = 1;                 /* not to doze off in mid-air */
       break;
     case T_SNAKE:
       /* its place on the path; f and c hold where the path is */
@@ -299,104 +309,62 @@ void wake(void)
 
 static void pick_up(void)
 {
-  u8 t = a->type, inv = 0;
+  u8 t = a->type, inv = 0, worth = 3, snd = S_GETBONUSOBJ;
   a->type = 0;
   switch (t) {
     case T_KEY_RED: case T_KEY_RED + 1: case T_KEY_RED + 2: case T_KEY_PINK:
-      snd_play(S_GETKEY);
       inv = INV_RED >> (t - T_KEY_RED);
+      snd = S_GETKEY;
       break;
-    case T_BALL:
-      points(0);
-      snd_play(S_GETBONUSOBJ);
+    case T_BALL: worth = 0; break;
+    case T_JOY: worth = 4; break;
+    case T_DISK: worth = 5; break;
+    case T_FLAG: case T_RADIO:
+      worth = a->f ? a->f + 3 : 0;      /* what it shows at the time */
       break;
     case T_CHICKEN:
-      points(0);
+      worth = 0;
       hero_health(1);
-      snd_play(S_GETFOODITEM);
+      snd = S_GETFOODITEM;
       break;
     case T_CHICKEN2:
-      points(1);
+      worth = 1;
       hero_health(2);
-      snd_play(S_GETFOODITEM);
+      snd = S_GETFOODITEM;
       break;
     case T_SODA:
-      points(1);
+      worth = 1;
       hero_health(1);
-      snd_play(S_GETFOODITEM);
-      break;
-    case T_DISK:
-      points(5);
-      snd_play(S_GETBONUSOBJ);
-      break;
-    case T_JOY:
-      points(4);
-      snd_play(S_GETBONUSOBJ);
-      break;
-    case T_FLAG: case T_RADIO:
-      /* worth what it shows at the time */
-      if (a->f == 0) points(0);
-      else if (a->f == 1) points(4);
-      else points(5);
-      snd_play(S_GETBONUSOBJ);
+      snd = S_GETFOODITEM;
       break;
     case T_LETTER1: case T_LETTER2: case T_LETTER3: case T_LETTER4:
       t -= T_LETTER1;
       if (t == hero.letter) hero.letter++;
       else hero.letter = t ? 0 : 1;
+      worth = 2;
+      snd = S_SPECIALITEM;
       if (hero.letter == 4) {
-        points(6);
-        snd_play(S_GETDUKESND);
-      } else {
-        points(2);
-        snd_play(S_SPECIALITEM);
+        worth = 6;
+        snd = S_GETDUKESND;
       }
       break;
-    case T_LIFE:
-      hero_health(8);
-      points(3);
-      snd_play(S_GETBONUSOBJ);
-      break;
+    case T_LIFE: hero_health(8); break;
     case T_GUN:
       if (hero.firepower < 4) hero.firepower++;
       hud_dirty |= HUD_FIRE;
-      points(3);
-      snd_play(S_GETPOWERUP);
+      snd = S_GETPOWERUP;
       break;
-    case T_BOOTS: inv = INV_BOOT; snd_play(S_SPECIALITEM); break;
-    case T_CLAMPS: inv = INV_CLAMP; snd_play(S_SPECIALITEM); break;
-    case T_GLOVE: inv = INV_GLOVE; snd_play(S_SPECIALITEM); break;
-    case T_CARD: inv = INV_CARD; snd_play(S_SPECIALITEM); break;
+    case T_BOOTS: inv = INV_BOOT; snd = S_SPECIALITEM; break;
+    case T_CLAMPS: inv = INV_CLAMP; snd = S_SPECIALITEM; break;
+    case T_GLOVE: inv = INV_GLOVE; snd = S_SPECIALITEM; break;
+    case T_CARD: inv = INV_CARD; snd = S_SPECIALITEM; break;
   }
   if (inv) {
     hero.inventory |= inv;
     hud_dirty |= HUD_ITEMS;
-    points(3);
   }
-}
-
-/* What a box holds, by box */
-static u8 contents(u8 t)
-{
-  switch (t) {
-    case T_BOX_BOOTS: return T_BOOTS;
-    case T_BOX_CLAMPS: return T_CLAMPS;
-    case T_BOX_GUN: return T_GUN;
-    case T_BOX_BOMB: return T_BOMB;
-    case T_BOX_SODA: return T_SODA;
-    case T_BOX_CHICKEN: return T_CHICKEN;
-    case T_BOX_BALL: return T_BALL;
-    case T_BOX_JOY: return T_JOY;
-    case T_BOX_DISK: return T_DISK;
-    case T_BOX_GLOVE: return T_GLOVE;
-    case T_BOX_BALLOON: return T_BALLOON;
-    case T_BOX_LIFE: return T_LIFE;
-    case T_BOX_FLAG: return T_FLAG;
-    case T_BOX_RADIO: return T_RADIO;
-    case T_BOX_CARD: return T_CARD;
-    case T_BOX_EMPTY: return 0;
-  }
-  return t - T_BOX_L1 + T_LETTER1;
+  points(worth);
+  snd_play(snd);
 }
 
 /* ---------------------------------------------------------------- shot */
@@ -416,7 +384,7 @@ u8 actor_shot(void)
     snd_play(S_BOXEXPLODE);
     a->type = 0;
     sparks();
-    t = contents(t);
+    t = kinds[t].frames;
     if (t) spawn(t, a->x, t == T_BALLOON ? a->y - 2 : a->y);
     return 1;
   }
@@ -424,17 +392,12 @@ u8 actor_shot(void)
   switch (t) {
     case T_SODA:
       snd_play(S_COKECANHIT);
-      a->type = 0;
-      here(T_SODAFLY);
+      become(T_SODAFLY);
       break;
-    case T_CHICKEN:
-      a->type = 0;
-      here(T_CHICKEN2);
-      break;
+    case T_CHICKEN: become(T_CHICKEN2); break;
     case T_ROBOT:
       hero_score(100);
-      a->type = 0;
-      here(T_ROBOTGONE);
+      become(T_ROBOTGONE);
       break;
     case T_FIREWHEEL:
       if (a->flags & F_FRONT) break;    /* its fire is on: no harm done */
@@ -444,8 +407,7 @@ u8 actor_shot(void)
       break;
     case T_CRAWL_LEFT: case T_CRAWL_RIGHT:
       hero_score(100);
-      a->type = 0;
-      here(T_STEAM);
+      become(T_STEAM);
       here(T_EXPLOSION);
       break;
     case T_ROCKET:
@@ -461,8 +423,7 @@ u8 actor_shot(void)
     case T_CAMERA:
       snd_play(S_SMALLDEATH);
       points(0);
-      a->type = 0;
-      here(T_EXPLOSION);
+      become(T_EXPLOSION);
       break;
     case T_ACME:
       if (a->c) destroyed(2);
@@ -540,6 +501,20 @@ static void open_all(u8 type)
     }
 }
 
+/* Cur is a slot or a keyhole */
+static void unlock(u8 key, u8 door, const char *without)
+{
+  if (a->s) return;
+  if (!(hero.inventory & key)) {
+    message(without);
+    return;
+  }
+  hero.inventory &= ~key;
+  hud_dirty |= HUD_ITEMS;
+  a->s = 1;
+  open_all(door);
+}
+
 static void use(void)
 {
   actor *p;
@@ -567,15 +542,7 @@ static void use(void)
       break;
     case T_CARDSLOT:
       snd_play(S_FORCEFIELD);
-      if (a->s) break;
-      if (hero.inventory & INV_CARD) {
-        hero.inventory &= ~INV_CARD;
-        hud_dirty |= HUD_ITEMS;
-        a->s = 1;
-        open_all(T_CARDDOOR);
-      } else {
-        message("YOU DON'T HAVE THE ACCESS CARD");
-      }
+      unlock(INV_CARD, T_CARDDOOR, "YOU DON'T HAVE THE ACCESS CARD");
       break;
     case T_GLOVESLOT:
       snd_play(S_BRIDGEXTEND);
@@ -597,16 +564,8 @@ static void use(void)
       break;
     default:                    /* keyholes */
       snd_play(S_OPENKEYDOOR);
-      if (a->s) break;
       t -= T_HOLE_RED;
-      if (hero.inventory & (INV_RED >> t)) {
-        hero.inventory &= ~(INV_RED >> t);
-        hud_dirty |= HUD_ITEMS;
-        a->s = 1;
-        open_all(T_DOOR_RED + t);
-      } else {
-        message(nokey[t]);
-      }
+      unlock(INV_RED >> t, T_DOOR_RED + t, nokey[t]);
   }
 }
 
@@ -669,11 +628,22 @@ static u8 falls(void)
   return 1;
 }
 
+static void face_hero(void)
+{
+  a->d = hero.x < a->x ? -1 : 1;
+}
+
+/* How far across from cur's corner the next cell it would walk into is */
+static s8 ahead(void)
+{
+  return a->d < 0 ? -1 : a->w;
+}
+
 /* Walk half a tile the way it faces, or turn round at a wall or an edge.
  * Returns 1 when it turned. */
 static u8 patrol(void)
 {
-  s8 dx = a->d < 0 ? -1 : a->w;
+  s8 dx = ahead();
   if (!near(dx, 0) && near(dx, 2)) {
     a->x += a->d;
     return 0;
@@ -729,8 +699,7 @@ static void acme(void)
     a->flags |= F_HURT;
     if (near(0, 2)) {
       sparks();
-      a->type = 0;
-      here(T_STEAM);
+      become(T_STEAM);
     } else {
       a->y += 2;
     }
@@ -742,11 +711,11 @@ static void fan(void)
   s8 gap, d = a->type == T_FAN_LEFT ? -1 : 1;
   if (a->s < 10) {
     if (!a->s) return;
-    if (a->s == 1 || a->s == 5 || a->s == 8) a->f = (a->f + 1) & 3;
+    if (a->s == 1 || a->s == 5 || a->s == 8) next_frame();
     a->s--;
     return;
   }
-  a->f = (a->f + 1) & 3;
+  next_frame();
   if ((u8)(hero.y + 3 - a->y) > 6) return;
   gap = (hero.x - a->x) * d;    /* cells downwind */
   if (gap < -2 || gap >= 10) return;
@@ -786,7 +755,7 @@ static void bomb(void)
 {
   s8 d;
   u8 side;
-  a->f ^= 1;
+  next_frame();
   if (++a->c < 12) return;
   if (a->c >= 16) {
     a->type = 0;
@@ -806,7 +775,7 @@ static void bomb(void)
 static void boss(void)
 {
   s8 p;
-  a->f ^= 1;
+  next_frame();
   if (a->s & 0x80) {
     a->y -= 2;
     a->s++;
@@ -817,7 +786,7 @@ static void boss(void)
     }
     return;
   }
-  p = a->d < 0 ? -1 : 4;
+  p = ahead();
   if (near(p, 0) || near(p, 2)) a->d = -a->d;
   else a->x += a->d;
   p = a->s ? 4 : -1;
@@ -848,21 +817,37 @@ static void hopper(void)
       a->y++;
       return;
     }
-    a->d = hero.x < a->x ? -1 : 1;
+    face_hero();
   } else {
     if (a->s < 4) a->y -= 2;
     else if (!ground) a->y += 2;
-    if (!near(a->d < 0 ? -1 : 2, 2)) a->x += a->d;
+    if (!near(ahead(), 2)) a->x += a->d;
   }
   if (++a->s == 6) a->s = 0;
 }
 
+/* A tank bot or a fire wheel, which take two shots: whether it has had both */
+static u8 wrecked(void)
+{
+  if (a->s != 2) return 0;
+  sparks();
+  become(T_EXPLOSION);
+  hero_score(2500);
+  return 1;
+}
+
+/* And after the first one, it smokes */
+static void smoke(void)
+{
+  if (a->s == 1 && !a->f) spawn(T_STEAM, a->x + 1, a->y - 2);
+}
+
 void act(void)
 {
-  u8 t = a->type, frames = kinds[t].frames;
+  u8 t = a->type;
 
   if (a->flags & (F_ITEM | F_BOX)) {
-    if (++a->f >= frames) a->f = 0;
+    if (a->flags & F_ITEM) next_frame();
     falls();
     return;
   }
@@ -881,8 +866,7 @@ void act(void)
       a->y--;
       if (near(0, 0)) {
         make_solid(a->x, a->y, 0);
-        a->type = 0;
-        here(T_EXPLOSION);
+        become(T_EXPLOSION);
         spawn(T_BALLOON, a->x, a->y + 2);
       }
       break;
@@ -896,43 +880,31 @@ void act(void)
       }
       break;
     case T_FLYBOT:
-      a->f = (a->f + 1) & 3;
+      next_frame();
       chase();
       break;
     case T_ROBOT:
-      if (++a->f == 3) a->f = 0;
+      next_frame();
       if (!falls() && !a->f) patrol();
       break;
     case T_TANKBOT:
-      if (a->s == 2) {
-        sparks();
-        a->type = 0;
-        here(T_EXPLOSION);
-        hero_score(2500);
-        break;
-      }
-      a->f = (a->f + 1) & 3;
+      if (wrecked()) break;
+      next_frame();
       if (!near(0, 2) && !near(2, 2)) a->y++;
       else if (a->f && patrol())        /* about 6 pixels a tick */
         spawn(a->d < 0 ? T_BADSHOT_L : T_BADSHOT_R, a->x, a->y - 1);
-      if (a->s == 1 && !a->f) spawn(T_STEAM, a->x + 1, a->y - 2);
+      smoke();
       break;
     case T_FIREWHEEL:
-      if (a->s == 2) {
-        sparks();
-        a->type = 0;
-        here(T_EXPLOSION);
-        hero_score(2500);
-        break;
-      }
+      if (wrecked()) break;
       if (++a->c == 50) {
         a->c = 0;
         a->flags ^= F_FRONT;            /* the fire, on or off */
       }
       if (falls() || !(a->c & 1)) break;
-      a->f = (a->f + 1) & 3;
+      next_frame();
       patrol();                         /* 4 pixels a tick */
-      if (a->s == 1 && !a->f) spawn(T_STEAM, a->x + 1, a->y - 2);
+      smoke();
       break;
     case T_EXIT:
       if (a->s == 1) {
@@ -962,28 +934,25 @@ void act(void)
       break;
     case T_LOOSEFLOOR: loose_floor(); break;
     case T_LASER:
+      next_frame();
       if (lasers_off) a->type = 0;
-      a->f = (a->f + 1) & 3;
       break;
     case T_FAN_LEFT: case T_FAN_RIGHT: fan(); break;
     case T_CARDDOOR:
-      a->f = (a->f + 1) & 3;
+      next_frame();
       if (a->s) {
         make_solid(a->x, a->y, 0);
         a->type = 0;
       }
       break;
-    case T_COPTER: {
-      s8 p;
-      a->f ^= 1;
-      a->d = hero.x < a->x ? -1 : 1;
-      p = a->d < 0 ? -1 : 4;
-      if (!near(p, 0) && !near(p, 2)) a->x += a->d;
+    case T_COPTER:
+      next_frame();
+      face_hero();
+      if (!near(ahead(), 0) && !near(ahead(), 2)) a->x += a->d;
       break;
-    }
     case T_ACME: acme(); break;
     case T_MILL:
-      if (++a->f == 5) a->f = 0;
+      next_frame();
       if (hero.health && touching(0)) {
         hero_health(-8);
         snd_play(S_PLAYERDEATH);
@@ -995,11 +964,12 @@ void act(void)
       if (++a->c == 12) a->c = 0;
       break;
     case T_CARDSLOT:
-      a->f = a->s ? 8 : (a->f + 1) & 7;
+      next_frame();
+      if (a->s) a->f = 8;
       break;
     case T_GLOVESLOT:
       if (a->s == 3) break;
-      a->f = (a->f + 1) & 3;
+      next_frame();
       if (a->s == 1) bridge_out();
       if (a->s == 2) {
         a->c--;
@@ -1010,12 +980,12 @@ void act(void)
       break;
     case T_HOPPER: hopper(); break;
     case T_GNOME:
-      a->f ^= 1;
+      next_frame();
       patrol();
       break;
     case T_BOSS: boss(); break;
     case T_HOLE_RED: case T_HOLE_RED + 1: case T_HOLE_RED + 2: case T_HOLE_PINK:
-      a->f = (a->f + 1) & 3;
+      next_frame();
       break;
     case T_DOOR_RED: case T_DOOR_RED + 1: case T_DOOR_RED + 2: case T_DOOR_PINK:
       if (!a->s) break;
@@ -1025,19 +995,15 @@ void act(void)
     case T_MINE:
       falls();
       if (a->flags & F_TOUCH) {
-        if (a->s) {
-          a->type = 0;
-          here(T_FLASH);
-        }
+        if (a->s) become(T_FLASH);
         a->s = 1;
       }
       break;
     case T_EXPLOSION: case T_DUST: case T_STEAM: case T_ROBOTGONE:
     case T_FLASH: case T_BOMBFIRE:
-      if (++a->f == frames) {
-        a->type = 0;
-        if (t == T_ROBOTGONE) here(T_EXPLOSION);
-      }
+      if (++a->f < kinds[t].frames) break;
+      a->type = 0;
+      if (t == T_ROBOTGONE) here(T_EXPLOSION);
       break;
     case T_BOMB: bomb(); break;
     case T_SPARK:                       /* up, over and down */
@@ -1047,7 +1013,7 @@ void act(void)
       else if (a->c < 5) a->y++;
       break;
     case T_SCORE:
-      a->f ^= 1;
+      next_frame();
       if (!(--a->c & 7)) a->y--;        /* a pixel a tick */
       if (!a->c || !a->y) a->type = 0;
       break;
@@ -1057,10 +1023,9 @@ void act(void)
       break;
     case T_SODAFLY:
       a->y--;
-      a->f = (a->f + 1) & 3;
+      next_frame();
       if (near(0, 0)) {
-        a->type = 0;
-        here(T_EXPLOSION);
+        become(T_EXPLOSION);
       } else if (touching(0)) {
         a->type = 0;
         points(3);
@@ -1071,10 +1036,10 @@ void act(void)
     case T_FOOTBOT: case T_CAMERA: case T_BROKENWALL: case T_STONEWINDOW:
     case T_SPIKE: case T_TELE1: case T_TELE2: case T_BRIDGE: case T_FENCE:
     case T_WINDOW_L: case T_WINDOW_R: case T_NOTE: case T_SCREEN:
-    case T_SPIKES_UP: case T_SPIKES_DOWN: case T_SHOOTWALL:
+    case T_SPIKES_UP: case T_SPIKES_DOWN:
       break;
     case T_BALLOON:
-      if (++a->f == 9) a->f = 0;
+      next_frame();
       if (a->s) {
         a->type = 0;
         break;
@@ -1125,7 +1090,8 @@ void sprite_at(u16 dyx) __z88dk_fastcall
   spr_id++;
 }
 
-static void quad(void)
+/* Four of them, two by two */
+void quad(void)
 {
   sprite_at(AT(0, 0));
   sprite_at(AT(2, 0));
@@ -1139,8 +1105,7 @@ static void tile_right(u16 id) __z88dk_fastcall
   spr_x = base_x;
   spr_y = base_y;
   spr_id = SOLIDT + id;
-  /* a long thing may start well off to either side */
-  if ((u8)(spr_x + 1) < 33 && (u8)(spr_y + 1) < 21) r_tile();
+  r_tile();
   base_x += 2;
 }
 
@@ -1306,7 +1271,7 @@ void actor_draw(void)
     case T_CARDDOOR: case T_BROKENWALL: case T_STONEWINDOW: case T_CARDSLOT:
     case T_FENCE: case T_WINDOW_L: case T_WINDOW_R: case T_NOTE:
     case T_DOOR_RED: case T_DOOR_RED + 1: case T_DOOR_RED + 2: case T_DOOR_PINK:
-    case T_MINE: case T_SPIKES_UP: case T_SPIKES_DOWN: case T_SHOOTWALL:
+    case T_MINE: case T_SPIKES_UP: case T_SPIKES_DOWN:
     case T_EXPLOSION: case T_DUST: case T_STEAM: case T_ROBOTGONE:
     case T_FLASH: case T_BOMBFIRE: case T_BADSHOT_L: case T_BADSHOT_R:
     case T_SODAFLY:
@@ -1315,4 +1280,3 @@ void actor_draw(void)
   spr_id += f;
   sprite_at(0);
 }
-

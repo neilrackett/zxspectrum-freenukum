@@ -13,6 +13,7 @@ import os
 import sys
 
 ORG = 0x7300
+STACK = 0xBDB0              # both as in crt.asm
 LOADED = ORG + 3            # the engine's "banks are already here" byte
 BANKS = (1, 3, 4, 6, 7)     # in the order the engine's loader reads them
 
@@ -51,9 +52,9 @@ def _basic(screen):
     return b"\0\x0a" + len(s).to_bytes(2, "little") + s
 
 
-def make_tap(engine, banks, screen=None, name="freenukum"):
+def make_tap(engine, banks, screen=None):
     prog = _basic(screen is not None)
-    out = _header(0, name, len(prog), 10, len(prog)) + _block(255, prog)
+    out = _header(0, "freenukum", len(prog), 10, len(prog)) + _block(255, prog)
     if screen is not None:
         out += _header(3, "screen", 6912, 0x4000, 0x8000)
         out += _block(255, screen)
@@ -101,7 +102,7 @@ def make_z80(engine, banks, screen=None):
     for b in BANKS:
         ram[b][:len(banks[b])] = banks[b]
     head = bytearray(30)
-    head[8:10] = (0xBDB0).to_bytes(2, "little")     # SP
+    head[8:10] = STACK.to_bytes(2, "little")     # SP
     head[10] = 0x3F                                 # I
     head[23:25] = (0x5C3A).to_bytes(2, "little")    # IY
     head[29] = 1                                    # IM 1

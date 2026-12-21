@@ -18,15 +18,16 @@ DATA := data
 BUILD := build
 DIST := dist
 
-SRCS := src/crt.asm src/main.c src/screen.c src/hero.c src/actors.c src/core.asm
+# crt.asm first: it has the start-up, and sets the order of the sections
+OBJS := $(addprefix $(BUILD)/,crt.o main.o screen.o hero.o actors.o core.o)
 
 # The engine brings its own start-up (crt.asm), and everything is assembled
 # into one block from $7300. zsdcc's best effort is worth the wait.
 EFFORT := 100000
 CFLAGS := +zx -vn -SO3 -clib=sdcc_iy --no-crt --opt-code-size \
-	--max-allocs-per-node$(EFFORT) -m -Isrc
+	--max-allocs-per-node$(EFFORT) -Isrc
 
-.NOTPARALLEL:
+MAKEFLAGS += -j4
 .PHONY: all test clean
 
 ifneq ($(wildcard $(DATA)/WORLDAL1.DN1 $(DATA)/*.zip $(DATA)/*.SHR),)
@@ -39,8 +40,14 @@ endif
 $(BUILD) $(DIST):
 	mkdir -p $@
 
-$(BUILD)/engine.bin: $(SRCS) src/game.h tools/checkfit.py | $(BUILD)
-	zcc $(CFLAGS) $(SRCS) -o $(BUILD)/engine
+$(BUILD)/%.o: src/%.c src/game.h Makefile | $(BUILD)
+	zcc $(CFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: src/%.asm Makefile | $(BUILD)
+	zcc $(CFLAGS) -c $< -o $@
+
+$(BUILD)/engine.bin: $(OBJS) tools/checkfit.py tools/pack.py
+	zcc $(CFLAGS) -m $(OBJS) -o $(BUILD)/engine
 	python3 tools/checkfit.py $(BUILD) $@
 
 $(BUILD)/banks/bank1.bin: $(wildcard $(DATA)/*) tools/convert.py tools/shareware.py | $(BUILD)

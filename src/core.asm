@@ -30,8 +30,8 @@
         EXTERN  _act, _actor_draw, _actor_touch, _cur, _nvis, _hero
         PUBLIC  _solid, _keys_read, _joy_read, _wait_frame, _solid_set
         PUBLIC  _bank, _frames, _cam_x, _cam_y, _spr_x, _spr_y, _spr_id
-        PUBLIC  _snd_bank, _snd_table, _snd_play, _snd_off, _scan_end
-        PUBLIC  _lz_bank, _lz_ptr, _set_x, _set_y, _set_v, _ay_silence
+        PUBLIC  _snd_bank, _snd_table, _snd_play, _scan_end
+        PUBLIC  _lz_bank, _lz_ptr, _set_x, _set_y, _set_v, pageout
 
         defc SPRTAB = $5B00
         defc DYN    = $6000
@@ -50,6 +50,7 @@ _page_in:
         ld      a,l
 page:                                   ; A = bank; keeps DE, HL
         ld      (_bank),a               ; before the port, for the interrupt
+pageout:
         or      $10
         ld      bc,$7FFD
         out     (c),a
@@ -57,7 +58,7 @@ page:                                   ; A = bank; keeps DE, HL
 
 ; ----------------------------------------------------------------- unpacker
 ; The packed levels and the bank they unpack into share an address, so the
-; packed side comes through a buffer, borrowed from NEXT and SHOWN.
+; packed side comes through a buffer, borrowed from NEXT.
 
         defc BUF    = NEXT
         defc BUFLEN = 1024
@@ -126,11 +127,10 @@ _lz_unpack:
         ld      (lzbits),a
         ld      hl,1
         ld      (lzoff),hl
-        ld      de,$C000
         ld      a,(lzend+1)
-        cp      $C0
-        jr      nc,lz_lits
-        ld      de,$4000
+        and     $C0
+        ld      d,a
+        ld      e,0
 lz_lits:
         call    gamma
 lz_lit: call    getb
@@ -663,8 +663,21 @@ cellpos:
         scf
         ret
 
+; Carry when some of what goes at spr_x, spr_y shows in the window
+onwindow:
+        ld      a,(_spr_x)
+        inc     a
+        cp      33
+        ret     nc
+        ld      a,(_spr_y)
+        inc     a
+        cp      21
+        ret
+
 ; void r_tile(void): static tile spr_id over the four cells at spr_x, spr_y
 _r_tile:
+        call    onwindow
+        ret     nc
         ld      hl,(_spr_id)
         add     hl,hl
         add     hl,hl
@@ -695,13 +708,7 @@ rt_2:   inc     e
 ; void r_sprite(void): sprite spr_id with its top left cell at spr_x, spr_y,
 ; which are signed and may hang off any edge
 _r_sprite:
-        ld      a,(_spr_x)
-        inc     a
-        cp      33
-        ret     nc
-        ld      a,(_spr_y)
-        inc     a
-        cp      21
+        call    onwindow
         ret     nc
         ld      hl,(_spr_id)
         add     hl,hl
@@ -1078,7 +1085,12 @@ _im2_start:
         ld      d,7                     ; three tones, no noise
         ld      e,$38
         call    ayout
-        call    _ay_silence
+        ld      de,$0800                ; and those silent
+        call    ayout
+        inc     d
+        call    ayout
+        inc     d
+        call    ayout
         ei
         ret
 
@@ -1102,9 +1114,7 @@ isr:    push    af
         or      (hl)
         jr      z,is_out
         ld      a,(_snd_bank)
-        or      $10
-        ld      bc,$7FFD
-        out     (c),a
+        call    pageout
         ld      hl,chans
         ld      b,0                     ; channel
 is_ch:  ld      e,(hl)
@@ -1153,9 +1163,7 @@ is_nx:  inc     hl
         cp      3
         jr      nz,is_ch
         ld      a,(_bank)
-        or      $10
-        ld      bc,$7FFD
-        out     (c),a
+        call    pageout
 is_out: pop     hl
         pop     de
         pop     bc
@@ -1180,20 +1188,9 @@ ayout:                                  ; AY register D = E; keeps B, HL
         pop     bc
         ret
 
-_ay_silence:
-        ld      de,$0800
-        call    ayout
-        inc     d
-        call    ayout
-        inc     d
-        jp      ayout
-
 ; void snd_play(uint8_t effect) __z88dk_fastcall: on a free channel, or
 ; taking them in turn when there is none
 _snd_play:
-        ld      a,(_snd_off)
-        or      a
-        ret     nz
         ld      h,0
         add     hl,hl
         ld      de,(_snd_table)
@@ -1241,9 +1238,9 @@ sp_use: di
 
 ; ------------------------------------------------------------------ control
 
-; uint8_t keys_read(void): 1 right, 2 left, 4 down, 8 up/use, 16 fire,
-; 32 jump, 64 quit, 128 help
-;   O 5 left   P 8 right   Q 7 up   A 6 down   SPACE jump   M 0 fire
+; uint8_t keys_read(void): 1 right, 2 left, 8 up/use, 16 fire, 32 jump,
+; 64 quit, 128 help
+;   O 5 left   P 8 right   Q 7 up   SPACE jump   M 0 fire
 ;   BREAK (shift and space) or X quit   H help
 _keys_read:
         ld      l,0
@@ -1260,7 +1257,7 @@ k2:     ld      b,$F7                   ; 1 2 3 4 5
         bit     4,a
         jr      nz,k3
         set     1,l
-k3:     ld      b,$EF                   ; 0 9 8 7 6
+k3:     ld      b,$EF                   ; 0 9 8 7
         in      a,(c)
         rra
         jr      c,k4
@@ -1272,39 +1269,31 @@ k4:     rra
 k5:     rra
         jr      c,k6
         set     3,l
-k6:     rra
+k6:     ld      b,$FB                   ; Q W E R T
+        in      a,(c)
+        rra
         jr      c,k7
-        set     2,l
-k7:     ld      b,$FB                   ; Q W E R T
+        set     3,l
+k7:     ld      b,$7F                   ; SPACE SYM M N B
         in      a,(c)
         rra
         jr      c,k8
-        set     3,l
-k8:     ld      b,$FD                   ; A S D F G
-        in      a,(c)
+        set     5,l
+k8:     rra
         rra
         jr      c,k9
-        set     2,l
-k9:     ld      b,$7F                   ; SPACE SYM M N B
-        in      a,(c)
-        rra
-        jr      c,k10
-        set     5,l
-k10:    rra
-        rra
-        jr      c,k11
         set     4,l
-k11:    ld      b,$BF                   ; ENTER L K J H
+k9:     ld      b,$BF                   ; ENTER L K J H
         in      a,(c)
         bit     4,a
-        jr      nz,k12
+        jr      nz,k10
         set     7,l
-k12:    ld      b,$FE                   ; SHIFT Z X C V
+k10:    ld      b,$FE                   ; SHIFT Z X C V
         in      a,(c)
         bit     2,a
-        jr      nz,k13
+        jr      nz,k11
         set     6,l
-k13:    rra
+k11:    rra
         ret     c
         bit     5,l                     ; shift and space
         ret     z
@@ -1326,7 +1315,6 @@ _bank:          defb    0
 _frames:        defb    0
 _snd_bank:      defb    0
 _snd_table:     defw    0
-_snd_off:       defb    0
 _cam_x:         defb    0
 _cam_y:         defb    0
 _spr_x:         defb    0

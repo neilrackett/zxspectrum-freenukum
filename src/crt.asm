@@ -6,7 +6,7 @@
 
         SECTION CODE
         org     $7300
-        EXTERN  _main
+        EXTERN  _main, pageout
         PUBLIC  _start
 
 _start: jp      begin
@@ -19,14 +19,14 @@ begin:  di
 
         ; is there anything to page?
         ld      hl,$FFFF
-        ld      a,$11
-        call    port
+        ld      a,1
+        call    pageout
         ld      (hl),$55
-        ld      a,$10
-        call    port
+        xor     a
+        call    pageout
         ld      (hl),$AA
-        ld      a,$11
-        call    port
+        ld      a,1
+        call    pageout
         ld      a,(hl)
         cp      $55
         jr      nz,no128
@@ -37,8 +37,7 @@ nextbank:
         or      a
         jr      z,ready
         push    hl
-        or      $10
-        call    port
+        call    pageout
         ld      ix,size                 ; its length, then the bank itself
         ld      de,2
         ld      a,254
@@ -58,12 +57,6 @@ nextbank:
 ready:  di
         ld      sp,$BDB0
         jp      _main
-
-port:   push    bc
-        ld      bc,$7FFD
-        out     (c),a
-        pop     bc
-        ret
 
 failed: ld      a,2                     ; a red border: rewind and try again
         out     ($FE),a
@@ -93,11 +86,13 @@ msg:    defb    22,11,3,16,7,17,0,"NEEDS A 128K SPECTRUM",0
         SECTION code_l_sdcc
         SECTION code_l
         SECTION code_math
+        SECTION code_error
         SECTION smc_user
         SECTION data_user
         SECTION data_compiler
         SECTION bss_user
         SECTION bss_compiler
+        SECTION bss_error
         SECTION BSS_END
         PUBLIC  _program_end
 _program_end:

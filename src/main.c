@@ -7,7 +7,6 @@
 
 __sfr __at 0xFE port_fe;
 
-#define odd ((u8 *)0x6D00)       /* SHOWN, idle while a level loads */
 #define TICK 4                  /* frames: 12.5 ticks a second */
 
 u8 wall_tile;
@@ -38,7 +37,7 @@ static u8 load_level(u8 n)
   u8 i, count, first, x, y, t;
   u16 tile = 0;
   u8 nodd;
-  u8 *p;
+  u8 *odd = SHOWN, *p;                  /* idle while a level loads */
   sleeper *s = SLEEPERS;
 
   directory(n);
@@ -73,25 +72,22 @@ static u8 load_level(u8 n)
   actors_at = scan_end = (u16)(SLEEPERS + nsleep);
   for (p = (u8 *)actors_at; p; p++) *p = 0;     /* to the top of memory */
 
+  /* first the sleepers, then those that are always awake */
   while ((t = lz_byte()) != 0)
     for (i = lz_byte(); i; i--) {
       x = lz_byte();
       y = lz_byte();
-      if (t == T_BELT_LEFT || t == T_BELT_RIGHT || t == T_SNAKE
-          || t == T_LOOSEFLOOR || t == T_MILL) {
-        spawn_from_level(t, x, y, lz_byte());
-      } else if ((u8)(t - T_DOOR_RED) < 4 || t == T_CARDDOOR || t == T_LIFT
-                 || t == T_ROCKET || t == T_TELE1 || t == T_TELE2
-                 || t == T_GLOVESLOT || t == T_BRIDGE || t == T_BOSS) {
-        spawn_from_level(t, x, y, 0);
-      } else {
+      if ((u16)s < actors_at) {
         s->type = t;
         s->x = x;
         s->y = y;
         s++;
+      } else {
+        spawn_from_level(t, x, y, lz_byte());
       }
     }
-  lz_unpack(0xC000 + 11520);
+  stay = scan_end;
+  lz_unpack(SOLIDMAP);
   solid_all(first);
   p = odd;
   for (i = nodd; i; i--) {
@@ -130,6 +126,7 @@ static void draw(void)
 static u8 play_level(u8 n)
 {
   u8 k, i, was = 0xFF, last, pressed, dead = 0, skipped = 0;
+  s8 dir;
 
   level = n;
   if (!load_level(n)) return 1;         /* not there: on to the next */
@@ -147,22 +144,18 @@ static u8 play_level(u8 n)
       snd_play(S_PLAYERQUIT);
       return 0;
     }
-    if (pressed & K_HELP)
-      message("O,P: WALK  Q: USE, LIFT  SPACE: JUMP  M: FIRE  X: QUIT. "
-              "JOYSTICK: UP TO USE OR JUMP.");
+    if (pressed & K_HELP) help();
 
+    hero.walking = 0;
     if (!hero.hidden && hero.health) {
-      switch (k & (K_LEFT | K_RIGHT)) {
-        case K_LEFT:
-          if (hero.dir > 0) { hero.dir = -1; hero.turned = 1; }
-          hero.walking = 1;
-          break;
-        case K_RIGHT:
-          if (hero.dir < 0) { hero.dir = 1; hero.turned = 1; }
-          hero.walking = 1;
-          break;
-        default:
-          hero.walking = 0;
+      i = k & (K_LEFT | K_RIGHT);
+      if (i == K_LEFT || i == K_RIGHT) {
+        dir = i == K_LEFT ? -1 : 1;
+        hero.walking = 1;
+        if (hero.dir != dir) {
+          hero.dir = dir;
+          hero.turned = 1;
+        }
       }
       if (pressed & K_UP) {
         if (!use_any()) hero_jump();    /* up is jump when nothing is there */
@@ -172,8 +165,6 @@ static u8 play_level(u8 n)
       if (pressed & K_JUMP) hero_jump();
       if (pressed & K_FIRE) shot_fire();
       hero.shooting = (k & K_FIRE) != 0;
-    } else {
-      hero.walking = 0;
     }
     was = k;
 
@@ -240,7 +231,6 @@ static void campaign(void)
     r = play_level(n);
     if (!r) return;
     if (r == 2) {                       /* out of health: again */
-      page_in(0);
       message("GET READY, DUKE. YOU ARE GOING BACK IN.");
       hero = saved;
       hero.health = 8;

@@ -8,7 +8,6 @@
 typedef uint8_t u8;
 typedef int8_t s8;
 typedef uint16_t u16;
-typedef int16_t s16;
 typedef uint32_t u32;
 
 /* ---- core.asm ---- */
@@ -33,17 +32,15 @@ extern void solid_set(void);
 extern u8 keys_read(void);
 extern u8 joy_read(void);
 extern void snd_play(u8 effect) __z88dk_fastcall;
-extern void ay_silence(void);
 extern volatile u8 frames;
-extern u8 bank, snd_bank, snd_off, lz_bank, spr_x, spr_y;
+extern u8 bank, snd_bank, lz_bank, spr_x, spr_y;
 extern u8 set_x, set_y, set_v;
 extern u8 cam_x, cam_y;
 extern u16 spr_id, scan_end, lz_ptr, snd_table;
 
 #define K_RIGHT 1
 #define K_LEFT  2
-#define K_DOWN  4
-#define K_UP    8
+#define K_UP    8               /* 4 is the joystick's down, not used */
 #define K_FIRE  16
 #define K_JUMP  32
 #define K_QUIT  64
@@ -55,10 +52,12 @@ extern u16 spr_id, scan_end, lz_ptr, snd_table;
 #define NSPRITES  516
 #define XLAT_LO   ((u8 *)0x6600)
 #define XLAT_HI   ((u8 *)0x6700)
+#define SHOWN     ((u8 *)0x6D00)
 #define VIS       ((actor **)0x7200)
 #define MAP       ((u8 *)0xC000)
 /* after the map: its solidity, the sleepers, then the actors */
-#define SLEEPERS  ((sleeper *)(0xC000 + 11520 + 1440))
+#define SOLIDMAP  (0xC000 + 11520)
+#define SLEEPERS  ((sleeper *)(SOLIDMAP + 1440))
 #define ACTORS    ((actor *)actors_at)
 #define ACTORSEND 0xFFF0        /* one more would not fit after this */
 #define DIR_TITLE 13
@@ -112,9 +111,8 @@ enum {
   T_HOLE_PINK = 0x4C, T_DOOR_RED = 0x4D, T_DOOR_PINK = 0x50, T_BALL = 0x51,
   T_CHICKEN = 0x52, T_SODA = 0x53, T_DISK = 0x54, T_JOY = 0x55, T_FLAG = 0x56,
   T_RADIO = 0x57, T_MINE = 0x58, T_SPIKES_UP = 0x59, T_SPIKES_DOWN = 0x5A,
-  T_SHOOTWALL = 0x5B,
 
-  T_EXPLOSION = 0x60, T_DUST, T_STEAM, T_ROBOTGONE, T_FLASH, T_BOMBFIRE,
+  T_EXPLOSION, T_DUST, T_STEAM, T_ROBOTGONE, T_FLASH, T_BOMBFIRE,
   T_BOMB, T_SPARK, T_SCORE, T_BADSHOT_L, T_BADSHOT_R, T_SODAFLY, T_BALLOON,
   T_CHICKEN2, T_BOOTS, T_CLAMPS, T_GUN, T_GLOVE, T_LIFE, T_CARD,
   T_LETTER1, T_LETTER2, T_LETTER3, T_LETTER4,
@@ -157,8 +155,8 @@ typedef struct {
   u8 walking, flying, shooting, turned, moved, hidden;
   u8 counter, vspeed;           /* of a jump or a fall */
   u8 frame, tile;
-  u8 immune, hurt;
-  u8 health, firepower, inventory, letter;
+  u8 immune, hurt, letter;      /* hero_enter clears from walking to here */
+  u8 health, firepower, inventory;
   u32 score;
 } hero_t;
 
@@ -192,6 +190,7 @@ void shot_fire(void);
 /* actors.c */
 extern u8 nvis;
 extern actor cur;
+extern u16 stay;                /* where those that may doze off begin */
 actor *spawn(u8 type, u8 x, u8 y);
 void spawn_from_level(u8 type, u8 x, u8 y, u8 param);
 void wake(void);
@@ -205,6 +204,7 @@ void use_stop(void);
 u8 use_any(void);
 void sprite_at(u16 dyx) __z88dk_fastcall;
 #define AT(dx, dy) ((u16)(u8)(dy) << 8 | (u8)(dx))    /* for sprite_at */
+void quad(void);
 extern u8 base_x, base_y;
 u8 rnd(void);
 
@@ -219,7 +219,7 @@ void message(const char *s);
 void hud(void);
 void hud_frame(void);
 u8 controls(void);
-void wait_key(void);
+void help(void);
 void title(void);
 void directory(u8 entry);
 

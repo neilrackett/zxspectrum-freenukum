@@ -4,8 +4,6 @@
  * Text, the panel under the window, messages, the title and the controls. */
 #include "game.h"
 
-__sfr __at 0xFE port_fe;
-
 u8 hud_dirty, kempston;
 
 #define FONT ((const u8 *)0x3C00)       /* the ROM's, from a space at $3D00 */
@@ -60,55 +58,70 @@ u8 controls(void)
   return k;
 }
 
-void wait_key(void)
+static void let_go(void)
 {
   while (controls()) wait_frame();
+}
+
+static void wait_key(void)
+{
+  let_go();
   while (!controls()) {
     wait_frame();
     rnd();
   }
-  while (controls()) wait_frame();
+  let_go();
 }
 
-/* A box over the window, wrapped at spaces, until a key is pressed */
-void message(const char *s)
+#define MSGCOL 4                /* a message's text; its box is one more */
+#define MSGROW 7
+#define MSGWIDTH 24
+#define MSGATTR 0x4F
+
+/* Go through a message, wrapped at spaces, printing it or only to see how far
+ * down it comes. Returns its last row. */
+static u8 wrap(const char *p, u8 print)
 {
-  u8 row = 6, col, n, i, was = bank;
-  const char *p = s;
-  u8 lines = 1;
-  /* how many lines? */
-  for (col = 0; *p; ) {
-    for (n = 0; p[n] && p[n] != ' '; n++);
-    if (col + n > 24) { lines++; col = 0; }
-    col += n + 1;
-    p += n;
-    if (*p) p++;
-  }
-  for (i = 0; i < lines + 2; i++)
-    for (col = 3; col < 29; col++) glyph(col, row + i, 0x4F, ' ');
-  row++;
-  p = s;
-  col = 0;
+  u8 row = MSGROW, col = 0, n, i;
   while (*p) {
     for (n = 0; p[n] && p[n] != ' '; n++);
-    if (col + n > 24) { row++; col = 0; }
-    for (i = 0; i < n; i++) glyph(4 + col + i, row, 0x4F, p[i]);
+    if (col + n > MSGWIDTH) { row++; col = 0; }
+    if (print)
+      for (i = 0; i < n; i++) glyph(MSGCOL + col + i, row, MSGATTR, p[i]);
     col += n + 1;
     p += n;
     if (*p) p++;
   }
+  return row;
+}
+
+/* A box over the window until a key is pressed */
+void message(const char *s)
+{
+  u8 row, col, last = wrap(s, 0);
+  for (row = MSGROW - 1; row <= last + 1; row++)
+    for (col = MSGCOL - 1; col < MSGCOL + MSGWIDTH + 1; col++)
+      glyph(col, row, MSGATTR, ' ');
+  wrap(s, 1);
   wait_key();
   r_forget();
-  page_in(was);
+}
+
+void help(void)
+{
+  message(kempston
+    ? "KEMPSTON JOYSTICK FOUND: PUSH UP TO USE THINGS OR JUMP. "
+      "KEYS: O, P, Q, SPACE: JUMP, M: FIRE, X: QUIT."
+    : "O,P: WALK  Q: USE OR JUMP  SPACE: JUMP  M: FIRE  X: QUIT. "
+      "CURSOR KEYS AND 0 WORK TOO. NO KEMPSTON JOYSTICK FOUND.");
 }
 
 /* ------------------------------------------------------------- the panel */
 
-static void number(u8 col, u8 row, u8 attr, u32 v, u8 digits)
+static void number(u8 row, u32 v, u8 digits)
 {
-  col += digits;
   while (digits--) {
-    glyph(--col, row, attr, '0' + (u8)(v % 10));
+    glyph(7 + digits, row, 0x46, '0' + (u8)(v % 10));
     v /= 10;
   }
 }
@@ -125,7 +138,7 @@ void hud_frame(void)
   /* the second is the corridor between the others */
   if (level != 2) {
     text(1, 22, 0x45, "LEVEL");
-    number(7, 22, 0x46, level > 2 ? level - 1 : 1, 2);
+    number(22, level > 2 ? level - 1 : 1, 2);
   }
   hud_dirty = HUD_ALL;
 }
@@ -135,7 +148,7 @@ static const u8 item_attr[8] = { 0x42, 0x44, 0x41, 0x43, 0x46, 0x47, 0x45, 0x46 
 void hud(void)
 {
   u8 i, bit;
-  if (hud_dirty & HUD_SCORE) number(7, 21, 0x46, hero.score, 8);
+  if (hud_dirty & HUD_SCORE) number(21, hero.score, 8);
   if (hud_dirty & HUD_HEALTH)
     for (i = 0; i < 8; i++)
       glyph(7 + i, 23, i < hero.health ? (hero.health < 3 ? 0xC2 : 0x42) : 0x41,
@@ -175,13 +188,6 @@ static u8 joy_there(void)
   return !(v & 0xE0) && (v & 3) != 3 && (v & 12) != 12;
 }
 
-static const char help_keys[] =
-  "O,P: WALK  Q: USE OR JUMP  A: DOWN  SPACE: JUMP  M: FIRE  X: QUIT. "
-  "CURSOR KEYS AND 0 WORK TOO. NO KEMPSTON JOYSTICK FOUND.";
-static const char help_joy[] =
-  "KEMPSTON JOYSTICK FOUND: PUSH UP TO USE THINGS OR JUMP. "
-  "KEYS: O, P, Q, A, SPACE: JUMP, M: FIRE, X: QUIT.";
-
 void title(void)
 {
   u8 k, tick = 0;
@@ -195,7 +201,7 @@ again:
   }
   text(6, 21, 0x46, "FIRE: START  H: HELP");
   kempston = joy_there();
-  while (controls()) wait_frame();
+  let_go();
   for (;;) {
     wait_frame();
     rnd();
@@ -207,9 +213,9 @@ again:
     k = controls();
     if (k & (K_FIRE | K_JUMP)) break;
     if (k & K_HELP) {
-      message(kempston ? help_joy : help_keys);
+      help();
       goto again;
     }
   }
-  while (controls()) wait_frame();
+  let_go();
 }

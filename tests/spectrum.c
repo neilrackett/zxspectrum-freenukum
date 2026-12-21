@@ -12,18 +12,16 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
 #define FRAME 70908
 
 u8 ram[8][0x4000], rom[2][0x4000], keys[8], kempston, ay[16];
-u8 port7ffd, border, is48;
+u8 port7ffd;
 static u8 aysel;
 u8 *tape; u32 tapelen, tapepos;
 u32 t;                          /* T-states into this frame */
-u32 frames_run, halted_t;       /* and how many were spent in HALT */
-u16 pc, sp, ix, iy, watch;
-u32 watch_hits;
-static u8 a, f, b, c, d, e, h, l, i_, r_, iff, im, halted;
+u16 pc, sp, ix, iy;
+u16 watch;                      /* run() stops on reaching this address */
+static u8 a, f, b, c, d, e, h, l, i_, r_, iff, im, halted, asked;
 static u8 a2, f2, b2, c2, d2, e2, h2, l2;
 static u16 *idx;                /* ix or iy when prefixed */
 static u8 par[256];
-u32 profile[65536];             /* T-states by address */
 
 #define SF 0x80
 #define ZF 0x40
@@ -41,7 +39,7 @@ u32 profile[65536];             /* T-states by address */
 static int bankof(u16 at)
 {
   return at < 0x4000 ? -1 : at < 0x8000 ? 5 : at < 0xC000 ? 2
-    : is48 ? 0 : port7ffd & 7;
+    : port7ffd & 7;
 }
 static void contend(int bank)
 {
@@ -53,7 +51,7 @@ u8 rd(u16 at)
 {
   int k = bankof(at);
   contend(k);
-  return k < 0 ? rom[is48 ? 1 : port7ffd >> 4 & 1][at] : ram[k][at & 0x3FFF];
+  return k < 0 ? rom[port7ffd >> 4 & 1][at] : ram[k][at & 0x3FFF];
 }
 void wr(u16 at, u8 v)
 {
@@ -73,8 +71,7 @@ static u8 in(u16 p)
 }
 static void out(u16 p, u8 v)
 {
-  if (!(p & 1)) border = v & 7;
-  if (!is48 && !(p & 0x8002) && !(port7ffd & 0x20)) port7ffd = v;
+  if (!(p & 0x8002) && !(port7ffd & 0x20)) port7ffd = v;
   if ((p & 0xC002) == 0xC000) aysel = v & 15;
   if ((p & 0xC002) == 0x8000) ay[aysel] = v;
 }
@@ -155,6 +152,20 @@ static void put(int n, u8 v, u16 *x)
     case 4: if (x) *x = (*x & 0xFF) | v << 8; else h = v; break;
     case 5: if (x) *x = (*x & 0xFF00) | v; else l = v; break;
     default: a = v;
+  }
+}
+/* and pairs: BC, DE, HL, SP */
+static u16 getp(int n, u16 *x)
+{
+  return n == 0 ? BC : n == 1 ? DE : n == 3 ? sp : x ? *x : HL;
+}
+static void putp(int n, u16 v, u16 *x)
+{
+  switch (n) {
+    case 0: SETBC(v); break;
+    case 1: SETDE(v); break;
+    case 2: if (x) *x = v; else SETHL(v); break;
+    default: sp = v;
   }
 }
 static u16 where(void)          /* (HL) or (IX+d) */
@@ -239,7 +250,7 @@ static void ed(void)
     case 0: t += 4; v = in(BC); if (y != 6) put(y, v, 0); f = (f & CF) | szp(v); break;
     case 1: t += 4; out(BC, y == 6 ? 0 : get(y, 0)); break;
     case 2: {
-      u16 q = (y >> 1) == 0 ? BC : (y >> 1) == 1 ? DE : (y >> 1) == 2 ? HL : sp;
+      u16 q = getp(y >> 1, 0);
       int32_t x = y & 1 ? HL + q + (f & CF) : HL - q - (f & CF);
       t += 7;
       f = (x >> 8 & SF) | ((u16)x ? 0 : ZF) | ((HL ^ q ^ x) >> 8 & HF)
@@ -251,15 +262,8 @@ static void ed(void)
     case 3:
       t += 12;
       w = fetch16();
-      if (y & 1) {
-        u16 q = rd16(w);
-        switch (y >> 1) {
-          case 0: SETBC(q); break; case 1: SETDE(q); break;
-          case 2: SETHL(q); break; default: sp = q;
-        }
-      } else {
-        wr16(w, (y >> 1) == 0 ? BC : (y >> 1) == 1 ? DE : (y >> 1) == 2 ? HL : sp);
-      }
+      if (y & 1) putp(y >> 1, rd16(w), 0);
+      else wr16(w, getp(y >> 1, 0));
       break;
     case 4: v = a; a = 0; alu(2, v); break;
     case 5: t += 6; pc = pop(); iff = 1; break;
@@ -308,8 +312,7 @@ static void step(void)
   u8 op, v;
   int x, y, z;
   u16 w, *pre = 0;
-  if (pc == 0x0556 && (is48 || port7ffd & 16) && tape) { load(); return; }
-  if (pc == watch) watch_hits++;
+  if (pc == 0x0556 && port7ffd & 16 && tape) { load(); return; }
   idx = 0;
   op = fetch();
   while (op == 0xDD || op == 0xFD) {
@@ -353,15 +356,10 @@ static void step(void)
         case 1:
           if (y & 1) {
             t += 7;
-            SETXHL(add16(XHL, (y >> 1) == 0 ? BC : (y >> 1) == 1 ? DE
-                         : (y >> 1) == 2 ? XHL : sp));
+            SETXHL(add16(XHL, getp(y >> 1, pre)));
           } else {
             t += 6;
-            w = fetch16();
-            switch (y >> 1) {
-              case 0: SETBC(w); break; case 1: SETDE(w); break;
-              case 2: SETXHL(w); break; default: sp = w;
-            }
+            putp(y >> 1, fetch16(), pre);
           }
           return;
         case 2:
@@ -377,13 +375,8 @@ static void step(void)
           }
         case 3:
           t += 2;
-          {
-            int k = y & 1 ? -1 : 1;
-            switch (y >> 1) {
-              case 0: SETBC(BC + k); return; case 1: SETDE(DE + k); return;
-              case 2: SETXHL(XHL + k); return; default: sp += k; return;
-            }
-          }
+          putp(y >> 1, getp(y >> 1, pre) + (y & 1 ? -1 : 1), pre);
+          return;
         case 4: case 5:
           if (y == 6) {
             w = where(); t += 7;
@@ -426,10 +419,9 @@ static void step(void)
           if (!(y & 1)) {
             t += 6;
             w = pop();
-            switch (y >> 1) {
-              case 0: SETBC(w); return; case 1: SETDE(w); return;
-              case 2: SETXHL(w); return; default: a = w >> 8; f = w; return;
-            }
+            if (y == 6) { a = w >> 8; f = w; }
+            else putp(y >> 1, w, pre);
+            return;
           }
           switch (y >> 1) {
             case 0: t += 6; pc = pop(); return;
@@ -456,8 +448,7 @@ static void step(void)
         case 5:
           if (!(y & 1)) {
             t += 7;
-            push((y >> 1) == 0 ? BC : (y >> 1) == 1 ? DE
-                 : (y >> 1) == 2 ? XHL : a << 8 | f);
+            push(y == 6 ? a << 8 | f : getp(y >> 1, pre));
             return;
           }
           t += 13; w = fetch16(); push(pc); pc = w;
@@ -471,10 +462,9 @@ static void step(void)
 void reset(void)
 {
   pc = sp = 0; t = 0; iff = im = halted = 0; port7ffd = 0; tape = 0;
-  frames_run = halted_t = 0; watch = 0xFFFF; watch_hits = 0;
+  watch = 0xFFFF; asked = 1;
   memset(ram, 0, sizeof ram); memset(keys, 0, sizeof keys);
   kempston = 0xFF;
-  memset(profile, 0, sizeof profile);
   for (int n = 0; n < 256; n++) {
     int k = n ^ n >> 4; k ^= k >> 2; k ^= k >> 1;
     par[n] = k & 1 ? 0 : PF;
@@ -484,11 +474,11 @@ void state(u16 pc_, u16 sp_, u16 iy_, u8 i, int im_, int iff_)
 {
   pc = pc_; sp = sp_; iy = iy_; i_ = i; im = im_; iff = iff_;
 }
-/* On to the end of so many frames */
-void run(int n)
+/* On to the end of so many frames, or until the watched address is next;
+ * returns how many of them are left */
+int run(int n)
 {
-  while (n--) {
-    int asked = 1;
+  for (; n; n--) {
     while (t < FRAME) {
       if (asked && iff && t < 60) {
         asked = 0;
@@ -498,16 +488,13 @@ void run(int n)
         if (im == 2) { pc = rd16(i_ << 8 | 0xFF); t += 19; }
         else { pc = 0x38; t += 13; }
       }
-      if (halted) { t += 4; halted_t += 4; continue; }
-      {
-        u16 at = pc;
-        u32 was = t;
-        step();
-        profile[at] += t - was;
-      }
+      if (halted) { t += 4; continue; }
+      step();
+      if (pc == watch) return n;
     }
     t -= FRAME;
-    frames_run++;
+    asked = 1;
   }
+  return 0;
 }
 void insert(u8 *data, u32 len) { tape = data; tapelen = len; tapepos = 0; }

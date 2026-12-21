@@ -42,9 +42,6 @@ MAX_LOCAL = 224             # different tiles in a level: see core.asm
 LEVELS = 13                 # directory entries, 0 unused
 HEADER_SIZE = NUM_SPRITES * 2 + (LEVELS + 2) * 3
 
-HERO = 438                  # first hero sprite in the compact numbering
-NUMB = HERO + 64
-
 SOLID = 192
 SOLID_BLACK = SOLID + 65
 BELT_LEFT = SOLID + 0x1C
@@ -395,12 +392,10 @@ NO_ACTOR = {0x02, 0x04, 0x14, 0x26, 0x27, 0x32, 0x42}
 ANIMATED = {4, 8, 12, 16, 20, 24, 28, 32, 33, 34, 35, 36, 40}
 
 # From here on types, which are object numbers and one.
-# These carry a size, or a place in a queue
-EXTENT = {0x04, 0x06, 0x14, 0x1A, 0x2C}
 # Those that act, or are looked for, wherever they are: the rest sleep until
 # the hero is near
-AWAKE = EXTENT | {0x02, 0x08, 0x22, 0x30, 0x31, 0x36, 0x37, 0x44,
-                  0x4D, 0x4E, 0x4F, 0x50}
+AWAKE = {0x02, 0x04, 0x06, 0x08, 0x14, 0x1A, 0x22, 0x2C, 0x30, 0x31, 0x36,
+         0x37, 0x44, 0x4D, 0x4E, 0x4F, 0x50}
 # Where the top left corner is, in cells from where the level has them
 OFFSET = {0x0B: (-4, 0), 0x0D: (0, -2), 0x1C: (0, -2), 0x1D: (0, -2),
           0x23: (0, -2), 0x3C: (0, -2), 0x44: (0, -2)}
@@ -421,14 +416,28 @@ DRAWN = _ranges((0, 3), (10, 13), (34, 89), (90, 113), (116, 125), (128, 143),
 
 
 def convert_level(raw, name, warn, flat=()):
-    """(tile list, packed map and solidity, start x, y, actor records)"""
+    """A level as load_level() in main.c reads it, a byte at a time but for
+    the last item:
+
+    how many tiles it has, and the first solid one
+    each tile, as the step from the one before
+    the animated ones: how many, then their places in that list
+    those with four quarters alike, in the same way
+    the wall that breaks when shot, or 255
+    where the hero starts, x and y in tiles
+    places whose tile and solidity disagree: how many, then x and y of each
+    how many objects start asleep, in two bytes
+    the objects in groups of a type, the sleepers first: type, how many, then
+      x and y in cells of each, and for those always awake their extent
+    0
+    the map, packed
+    """
     if len(raw) < W * H * 2:
         raise DataError(f"{name} is {len(raw)} bytes; a level is {W * H * 2}")
     tiles = [[0] * W for _ in range(H)]
     solid = [[False] * W for _ in range(H)]
-    actors = []
+    actors = []                             # [type, x, y, extent]
     start = None
-    walls = False
 
     for y in range(H):
         for x in range(W):
@@ -437,9 +446,7 @@ def convert_level(raw, name, warn, flat=()):
             if 4 <= t < 0x3000:
                 tiles[y][x] = t >> 5
                 solid[y][x] = t >= 0x1800
-            if t == 0x1800:
-                walls = True
-            elif t == 0x1C00:
+            if t == 0x1C00:
                 tiles[y][x] = SOLID_BLACK
             elif 0x3000 <= t <= 0x3059:
                 k = t & 0xFF
@@ -467,33 +474,33 @@ def convert_level(raw, name, warn, flat=()):
 
     # the things whose extent depends on what is around them
     for a in actors:
-        k, x, y = a[0] - 1, a[1], a[2]
-        if k in (0x03, 0x05):                       # belts reach back left
+        k, x, y = a[:3]
+        if k in (0x04, 0x06):                       # belts reach back left
             n = 1
             while x - n > 0 and tiles[y][x - n] not in (BELT_LEFT, 0):
                 n += 1
             tiles[y][x - n] = SOLID_BLACK
             a[1], a[3] = x - n, n + 1
-        elif k == 0x2b:                             # a mill reaches up
+        elif k == 0x2C:                             # a mill reaches up
             n = 1
             while y - n > 0 and not solid[y - n][x]:
                 n += 1
             a[2], a[3] = y - n + 1, n
-        elif k == 0x19:                             # a loose floor, right
+        elif k == 0x1A:                             # a loose floor, right
             n = 0
             while x + n < W and not solid[y][x + n]:
                 solid[y][x + n] = True
                 n += 1
             a[3] = n
-        elif k == 0x24 and y + 1 < H:               # cameras hang on the wall
+        elif k == 0x25 and y + 1 < H:               # cameras hang on the wall
             tiles[y][x] = tiles[y + 1][x]
 
     if start is None:
         raise DataError(f"{name} has no starting position")
 
     used = {t for row in tiles for t in row if 2 <= t < TILES} | {0}
-    if walls:
-        used |= {SOLID, SOLID - 1}          # whole, and once shot
+    if SOLID in used:                       # the wall that a shot breaks
+        used.add(SOLID - 1)                 # and what is left of it
     order = sorted(used)
     if len(order) > MAX_LOCAL:
         raise DataError(f"{name} has {len(order)} different tiles, "
@@ -520,16 +527,13 @@ def convert_level(raw, name, warn, flat=()):
     out += bytes([len(moving)] + moving)
     same = [local[t] for t in order if t in flat and t not in ANIMATED]
     out += bytes([len(same)] + same)
-    out.append(local[SOLID] if walls else 255)
+    out.append(local.get(SOLID, 255))
     out += bytes(start)
     # the places whose tile says one thing and their solidity another
     out.append(len(odd))
     for x, y in odd:
         out += bytes((x, y))
 
-    # actors in cells, by type: type, how many, then x, y and perhaps an
-    # extent for each. A type can come more than once. How many of them start
-    # asleep goes first: see actors.c.
     kinds = {}
     for k, x, y, extent in actors:
         x, y = x * 2 + OFFSET.get(k, (0, 0))[0], y * 2 + OFFSET.get(k, (0, 0))[1]
@@ -540,12 +544,12 @@ def convert_level(raw, name, warn, flat=()):
     if room < 40 * 10:
         raise DataError(f"{name} has too many objects to fit in memory")
     out += asleep.to_bytes(2, "little")
-    for k in sorted(kinds):
+    for k in sorted(kinds, key=lambda k: (k in AWAKE, k)):
         for i in range(0, len(kinds[k]), 255):
             part = kinds[k][i:i + 255]
             out += bytes((k, len(part)))
             for x, y, extent in part:
-                out += bytes((x, y, extent) if k in EXTENT else (x, y))
+                out += bytes((x, y, extent) if k in AWAKE else (x, y))
     out.append(0)
     return bytes(out) + pack(bytes(grid))
 
@@ -631,42 +635,40 @@ def picture(raw, name):
 def convert(files, warn=lambda s: None):
     """{bank number: bytes} from {upper-case file name: bytes}."""
 
-    def need(name):
+    def tiles(name, count, transparent):
         if name not in files:
             raise DataError(f"{name} is missing")
-        return files[name]
+        return read_tiles(files[name], count, transparent, name)
 
     static = []
     for stem in ("BACK", "SOLID"):
         for i in range(4):
-            name = f"{stem}{i}.DN1"
-            static += read_tiles(need(name), 48, False, name)
+            static += tiles(f"{stem}{i}.DN1", 48, False)
     # tiles 0 and 1 are never drawn: the backdrop showed there
     static[0] = [0] * 256
     static[1] = [0] * 256
 
     sprites = []
     for i in range(6):
-        sprites += read_tiles(need(f"ANIM{i}.DN1"), 48, True, f"ANIM{i}.DN1")
+        sprites += tiles(f"ANIM{i}.DN1", 48, True)
     for i in range(3):
-        sprites += read_tiles(need(f"OBJECT{i}.DN1"), 50, True,
-                              f"OBJECT{i}.DN1")
+        sprites += tiles(f"OBJECT{i}.DN1", 50, True)
     man = []
     for i in range(5):
-        man += read_tiles(need(f"MAN{i}.DN1"), 48, True, f"MAN{i}.DN1")
+        man += tiles(f"MAN{i}.DN1", 48, True)
     # walking, jumping, falling, standing: 56 tiles; then the hurt pair
     sprites += man[:0x38] + man[0xB0:0xB8]
-    sprites += read_tiles(need("NUMBERS.DN1"), 48, True, "NUMBERS.DN1")[:14]
+    sprites += tiles("NUMBERS.DN1", 14, True)
     assert len(sprites) == NUM_SPRITES
 
-    static_part = bytearray(HEADER)
+    first = bytearray(HEADER + HEADER_SIZE)
     flat = set()                            # those with four cells alike
     for n, t in enumerate(static):
         four = [static_cell(c) for c in cells(t)]
         for q, (rows, attr) in enumerate(four):
             block, cell = divmod(n * 4 + q, 256)
             at = block * 9 * 256 + cell
-            static_part[at:at + 9 * 256:256] = rows + bytes([attr])
+            first[at:at + 9 * 256:256] = rows + bytes([attr])
         if len(set(four)) == 1:
             flat.add(n)
 
@@ -688,9 +690,10 @@ def convert(files, warn=lambda s: None):
         # always $C000 or more, so bit 14 is free to say which bank
         table.append((0xC000 + slot * SPRITE_SIZE) ^ (0x4000 if bank else 0))
 
-    banks = {1: static_part, 6: bytearray(), 7: bytearray()}
-    banks[3] = bytearray(b"".join(made[:SPRITES_PER_BANK]))
-    banks[4] = bytearray(b"".join(made[SPRITES_PER_BANK:]))
+    banks = {1: first,
+             3: bytearray(b"".join(made[:SPRITES_PER_BANK])),
+             4: bytearray(b"".join(made[SPRITES_PER_BANK:])),
+             6: bytearray(), 7: bytearray()}
 
     blobs = {}
     for n in range(1, LEVELS):
@@ -703,48 +706,33 @@ def convert(files, warn=lambda s: None):
     if "DN.DN1" in files:
         screen = picture(files["DN.DN1"], "DN.DN1")
         blobs["title"] = pack(screen)
-    sounds, nsounds = read_sounds(
+    blobs["sounds"], nsounds = read_sounds(
         [files.get("DUKE1.DN1"), files.get("DUKE1-B.DN1")])
-    blobs["sounds"] = sounds
 
     # the biggest first, each into the fullest place that has room: banks 6
     # and 7 are empty, 3, 4 and 1 have a little over
     place = {}
-    limit = {1: 0x4000 - HEADER_SIZE, 3: 0x4000, 4: 0x4000, 6: 0x4000,
-             7: 0x4000}
-    tail = bytearray()                      # what follows bank 1's header
-    size = {b: len(banks[b]) for b in limit}
     for key in sorted(blobs, key=lambda k: -len(blobs[k])):
-        blob = blobs[key]
-        for b in sorted(limit, key=lambda b: limit[b] - size[b]):
-            if size[b] + len(blob) <= limit[b]:
-                if b == 1:
-                    place[key] = (b, 0xC000 + size[b] + HEADER_SIZE)
-                    tail += blob
-                else:
-                    place[key] = (b, 0xC000 + size[b])
-                    banks[b] += blob
-                size[b] += len(blob)
+        for b in sorted(banks, key=lambda b: -len(banks[b])):
+            if len(banks[b]) + len(blobs[key]) <= 0x4000:
                 break
         else:
             raise DataError("the levels, title and sounds do not fit")
+        place[key] = b, 0xC000 + len(banks[b])
+        banks[b] += blobs[key]
 
-    head = bytearray()
-    for v in table:
-        head += bytes((v & 255, v >> 8))
+    head = b"".join(v.to_bytes(2, "little") for v in table)
     for key in list(range(LEVELS)) + ["title", "sounds"]:
         b, at = place.get(key, (0, 0))
         head += bytes((b, at & 255, at >> 8))
-    assert len(banks[1]) == HEADER
     assert len(head) == HEADER_SIZE
-    banks[1] += head + tail
-    assert len(banks[1]) <= 0x4000
+    first[HEADER:HEADER + HEADER_SIZE] = head
 
     report = {
         "sprites": len(made), "levels": sorted(k for k in blobs
                                                if isinstance(k, int)),
         "sounds": nsounds,
-        "free": sum(limit[b] - size[b] for b in limit),
+        "free": sum(0x4000 - len(bank) for bank in banks.values()),
         "screen": screen,
     }
     return {b: bytes(v) for b, v in banks.items()}, report

@@ -24,6 +24,12 @@ def read(path):
         return f.read()
 
 
+def unrle(data):
+    """Undo the .z80 format's ED ED run-length packing."""
+    return re.sub(rb"\xed\xed(.)(.)", lambda m: m[2] * m[1][0], data,
+                  flags=re.S)
+
+
 def roms():
     """The 128's ROMs, from Fuse or from $SPECTRUM_ROMS; None if not found."""
     for d in (os.environ.get("SPECTRUM_ROMS"),
@@ -72,14 +78,7 @@ class Spectrum:
         at = 32 + int.from_bytes(data[30:32], "little")
         while at < len(data):
             size, page = int.from_bytes(data[at:at + 2], "little"), data[at + 2]
-            src, out, i = data[at + 3:at + 3 + size], bytearray(), 0
-            while i < len(src):
-                if src[i:i + 2] == b"\xed\xed":
-                    out += bytes([src[i + 3]]) * src[i + 2]
-                    i += 4
-                else:
-                    out.append(src[i])
-                    i += 1
+            out = unrle(data[at + 3:at + 3 + size])
             assert len(out) == 0x4000, (page, len(out))
             self.ram[(page - 3) * 0x4000:(page - 2) * 0x4000] = list(out)
             at += 3 + size
@@ -111,14 +110,17 @@ class Spectrum:
 
     # ---- running
     def run(self, frames=1, *held):
+        """Hold these keys for so many frames, or until the watched address
+        is reached; returns how many are left."""
         for i in range(8):
             self.keys[i] = 0
         for k in held:
             row, bit = KEYS[k]
             self.keys[row] |= bit
-        self.lib.run(frames)
+        left = self.lib.run(frames)
         for i in range(8):
             self.keys[i] = 0
+        return left
 
     def tap_key(self, *held):
         self.run(6, *held)
@@ -147,26 +149,38 @@ class Spectrum:
     # ---- the game
     def play(self, level=1, image=None):
         """Start a snapshot at a level, and stop on its first tick."""
-        image = image or os.path.join(ROOT, "dist", "freenukum.z80")
-        with open(image, "rb") as f:
-            self.z80(f.read())
+        self.z80(read(image or os.path.join(ROOT, "dist", "freenukum.z80")))
         self.poke("_first_level", level)
+        self.start()
+        return self
+
+    def start(self):
+        """Press SPACE until a level begins."""
         for _ in range(80):
             self.run(6, "SPACE")
-            for _ in range(6):
-                self.run(1)
-                if self.peek("_playing"):
-                    return self
-        raise AssertionError(f"level {level} did not start")
+            if self.until_playing(6):
+                return
+        raise AssertionError("no level started")
+
+    def until_playing(self, frames, playing=True):
+        """Run until a level begins, or ends; returns whether it did."""
+        for _ in range(frames):
+            self.run(1)
+            if bool(self.peek("_playing")) == playing:
+                return True
+        return False
 
     def ticks(self, n, *held):
-        """Play on for n ticks; returns the frames they took."""
+        """Play on for n ticks; returns the frames they took. It stops with
+        the hero moved and the actors about to act, however quick the engine
+        is. A message, or the level's end, cuts it short."""
         watch = self.var("watch", ctypes.c_uint16)
-        hits = self.var("watch_hits", ctypes.c_uint32)
         watch.value = self.symbols["_a_scan"]
-        hits.value = 0
-        frames = 0
-        while hits.value < n and self.peek("_playing") and frames < n * 12:
-            self.run(1, *held)
-            frames += 1
+        frames, most = 0, n * 12
+        while n and frames < most and self.peek("_playing"):
+            if self.run(1, *held):
+                n -= 1
+            else:
+                frames += 1
+        watch.value = 0xFFFF
         return frames
