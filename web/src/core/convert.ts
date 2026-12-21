@@ -7,18 +7,17 @@
 // drives it in a browser and test/convert.test.ts in Node.
 
 import type { PyodideAPI } from 'pyodide';
+import converter from '../../../tools/convert.py?raw';
+import pack from '../../../tools/pack.py?raw';
+import shareware from '../../../tools/shareware.py?raw';
 
-/** Pinned, and the same as package.json's: the CDN serves its packages. */
-export const PYODIDE_VERSION = '314.0.7';
-export const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
-
-/** The scripts the conversion runs, by file name, all in one folder. */
-export const SCRIPTS = ['shareware.py', 'convert.py', 'pack.py'];
+/** The project's own scripts, bundled: one converter for the web and for the Makefile. */
+const SCRIPTS = { 'shareware.py': shareware, 'convert.py': converter, 'pack.py': pack };
 
 /** The game's name on the tape and on disk. */
 export const NAME = 'freenukum';
 
-/** A file given to the converter: its path below what was dropped. */
+/** A file given to the converter, and its path as it was dropped or chosen. */
 export interface InFile {
 	path: string;
 	bytes: Uint8Array;
@@ -39,14 +38,13 @@ export interface Result {
  */
 export function convert(
 	py: PyodideAPI,
-	scripts: Record<string, string>,
 	engine: Uint8Array,
 	files: InFile[],
 	log: (line: string) => void,
 ): Result {
 	py.FS.mkdirTree('/tools');
-	for (const name of SCRIPTS) {
-		py.FS.writeFile(`/tools/${name}`, scripts[name]);
+	for (const [name, text] of Object.entries(SCRIPTS)) {
+		py.FS.writeFile(`/tools/${name}`, text);
 	}
 	py.setStdout({ batched: log });
 	py.setStderr({ batched: log });

@@ -9,8 +9,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SCRIPTS, convert, type InFile } from '../src/core/convert';
-import { belowFolder, isGameFile } from '../src/core/files';
+import { convert, type InFile } from '../src/core/convert';
+import { isGameFile } from '../src/core/files';
 import { screenPixels } from '../src/core/screen';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -19,7 +19,6 @@ const ENGINE = join(ROOT, 'build/engine.bin');
 const TAP = join(ROOT, 'dist/freenukum.tap');
 const have = [DATA, ENGINE, TAP].every(existsSync);
 
-const scripts = Object.fromEntries(SCRIPTS.map((n) => [n, readFileSync(join(ROOT, 'tools', n), 'utf8')]));
 const bytes = (path: string) => new Uint8Array(readFileSync(path));
 let py: PyodideAPI;
 beforeAll(async () => {
@@ -28,7 +27,7 @@ beforeAll(async () => {
 
 describe('what is not the game', () => {
 	it('says so', () => {
-		const run = (files: InFile[]) => convert(py, scripts, new Uint8Array(9), files, () => {});
+		const run = (files: InFile[]) => convert(py, new Uint8Array(9), files, () => {});
 		expect(() => run([{ path: 'a.txt', bytes: new Uint8Array(3) }])).toThrow(/none of these/);
 		expect(() => run([{ path: '1duke.zip', bytes: new Uint8Array(30) }])).toThrow(/damaged/);
 		expect(() => run([{ path: 'BACK0.DN1', bytes: new Uint8Array(3) }])).toThrow(/BACK0|missing/);
@@ -40,7 +39,7 @@ describe.skipIf(!have)('the shareware episode', () => {
 		const files = readdirSync(DATA)
 			.filter(isGameFile)
 			.map((n) => ({ path: n, bytes: bytes(join(DATA, n)) }));
-		const made = convert(py, scripts, bytes(ENGINE), files, () => {});
+		const made = convert(py, bytes(ENGINE), files, () => {});
 		expect(made.levels).toBe(12);
 		expect(Buffer.compare(made.tap, bytes(TAP))).toBe(0);
 		expect(Buffer.compare(made.z80, bytes(TAP.replace('.tap', '.z80')))).toBe(0);
@@ -49,12 +48,9 @@ describe.skipIf(!have)('the shareware episode', () => {
 });
 
 describe('files', () => {
-	it('takes a shared folder off paths', () => {
-		expect(belowFolder(['/d/A.DN1', '/d/B.DN1'])).toEqual(['A.DN1', 'B.DN1']);
-		expect(belowFolder(['A.DN1'])).toEqual(['A.DN1']);
-	});
 	it('knows the game by its extensions', () => {
-		expect(['1duke.zip', 'x/DN1SW20.SHR', 'back0.dn1', 'DN1.EXE'].map(isGameFile)).toEqual([true, true, true, false]);
+		expect(['1duke.zip', '/x/DN1SW20.SHR', 'back0.dn1'].filter((p) => !isGameFile(p))).toEqual([]);
+		expect(['DN1.EXE', '._1duke.zip', '/x/._BACK0.DN1'].filter(isGameFile)).toEqual([]);
 	});
 	it('draws a screen', () => {
 		const screen = new Uint8Array(6912);

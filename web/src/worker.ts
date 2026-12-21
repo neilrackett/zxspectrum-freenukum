@@ -6,16 +6,16 @@
 
 /// <reference lib="webworker" />
 
-import type { loadPyodide as LoadPyodide } from 'pyodide';
-import { PYODIDE_URL, SCRIPTS, convert, type Result } from './core/convert';
+import type { PyodideAPI, loadPyodide as LoadPyodide } from 'pyodide';
+import { dependencies } from '../package.json';
+import { convert, type InFile, type Result } from './core/convert';
 // built by `zxcmd make build/engine.bin`: the program, without any game data
 import engineUrl from '../../build/engine.bin?url';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-export interface ConvertRequest {
-	files: { path: string; bytes: ArrayBuffer }[];
-}
+// From the CDN, rather than bundled, and the version the tests use
+const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${dependencies.pyodide}/full/`;
 
 export type ConvertResponse =
 	| { type: 'stage'; stage: 'loading' | 'converting' }
@@ -23,43 +23,31 @@ export type ConvertResponse =
 	| { type: 'done'; result: Result }
 	| { type: 'error'; message: string };
 
-// The project's own scripts, bundled with the page: one converter for the
-// web and for the Makefile.
-const sources = import.meta.glob<string>('../../tools/*.py', { query: '?raw', import: 'default', eager: true });
-const scripts = Object.fromEntries(
-	Object.entries(sources).map(([path, text]) => [path.slice(path.lastIndexOf('/') + 1), text]),
-);
-
 const post = (response: ConvertResponse) => self.postMessage(response);
 
-self.onmessage = async (event: MessageEvent<ConvertRequest>) => {
+async function fetchEngine(): Promise<Uint8Array> {
+	const response = await fetch(engineUrl);
+	if (!response.ok) {
+		throw new Error('the Spectrum program could not be fetched');
+	}
+	return new Uint8Array(await response.arrayBuffer());
+}
+
+/** The converter needs Python's standard library alone, so no package. */
+async function startPython(): Promise<PyodideAPI> {
+	const { loadPyodide } = (await import(/* @vite-ignore */ `${PYODIDE_URL}pyodide.mjs`)) as {
+		loadPyodide: typeof LoadPyodide;
+	};
+	return loadPyodide({ indexURL: PYODIDE_URL });
+}
+
+self.onmessage = async (event: MessageEvent<InFile[]>) => {
 	try {
-		for (const name of SCRIPTS) {
-			if (!(name in scripts)) {
-				throw new Error(`${name} is missing from this page`);
-			}
-		}
 		post({ type: 'stage', stage: 'loading' });
-		const response = await fetch(engineUrl);
-		if (!response.ok) {
-			throw new Error('the Spectrum program could not be fetched');
-		}
-		const engine = new Uint8Array(await response.arrayBuffer());
-		// From the CDN, rather than bundled. The converter needs Python's
-		// standard library alone, so no package is loaded.
-		const { loadPyodide } = (await import(/* @vite-ignore */ `${PYODIDE_URL}pyodide.mjs`)) as {
-			loadPyodide: typeof LoadPyodide;
-		};
-		const py = await loadPyodide({ indexURL: PYODIDE_URL });
+		const [engine, py] = await Promise.all([fetchEngine(), startPython()]);
 
 		post({ type: 'stage', stage: 'converting' });
-		const result = convert(
-			py,
-			scripts,
-			engine,
-			event.data.files.map((f) => ({ path: f.path, bytes: new Uint8Array(f.bytes) })),
-			(line) => post({ type: 'log', line }),
-		);
+		const result = convert(py, engine, event.data, (line) => post({ type: 'log', line }));
 		post({ type: 'done', result });
 	} catch (e) {
 		post({ type: 'error', message: (e as Error).message });

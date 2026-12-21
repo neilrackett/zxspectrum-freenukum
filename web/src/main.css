@@ -1,44 +1,24 @@
 /* Copyright (C) 2026 Neil Rackett */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+/* Follows the machine, unless the page's button has set data-theme */
 :root {
-	--bg: #ffffff;
-	--fg: #1b1f24;
-	--muted: #5b6672;
-	--line: #d7dce2;
-	--panel: #f5f7f9;
-	--accent: #1f6feb;
-	--ok: #1a7f37;
-	--warn: #9a6700;
-	--bad: #b42318;
+	color-scheme: light dark;
+	--bg: light-dark(#ffffff, #14181d);
+	--fg: light-dark(#1b1f24, #e6e9ed);
+	--muted: light-dark(#5b6672, #9aa5b1);
+	--line: light-dark(#d7dce2, #2a313a);
+	--panel: light-dark(#f5f7f9, #1b2027);
+	--accent: light-dark(#1f6feb, #6aa8ff);
+	--ok: light-dark(#1a7f37, #57d07f);
+	--bad: light-dark(#b42318, #ff7b72);
+}
+
+:root[data-theme='light'] {
 	color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root:not([data-theme='light']) {
-		--bg: #14181d;
-		--fg: #e6e9ed;
-		--muted: #9aa5b1;
-		--line: #2a313a;
-		--panel: #1b2027;
-		--accent: #6aa8ff;
-		--ok: #57d07f;
-		--warn: #e3b341;
-		--bad: #ff7b72;
-		color-scheme: dark;
-	}
-}
-
 :root[data-theme='dark'] {
-	--bg: #14181d;
-	--fg: #e6e9ed;
-	--muted: #9aa5b1;
-	--line: #2a313a;
-	--panel: #1b2027;
-	--accent: #6aa8ff;
-	--ok: #57d07f;
-	--warn: #e3b341;
-	--bad: #ff7b72;
 	color-scheme: dark;
 }
 
@@ -200,10 +180,6 @@ code {
 	color: var(--ok);
 }
 
-.slot.warn .state {
-	color: var(--warn);
-}
-
 .slot.bad .state,
 .slot.bad .name {
 	color: var(--bad);
@@ -234,12 +210,6 @@ code {
 	color: var(--bad);
 }
 
-.messages ul {
-	margin: 0.3rem 0 0;
-	padding-left: 1.2rem;
-	color: var(--muted);
-}
-
 .actions {
 	margin-bottom: auto;
 	display: flex;
@@ -257,13 +227,6 @@ button {
 	background: var(--accent);
 	color: #fff;
 	cursor: pointer;
-}
-
-button:disabled {
-	background: var(--panel);
-	color: var(--muted);
-	border-color: var(--line);
-	cursor: default;
 }
 
 #theme {

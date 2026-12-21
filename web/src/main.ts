@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import './main.css';
-import { NAME, type Result } from './core/convert';
-import { belowFolder, isGameFile, isJunk } from './core/files';
+import type { InFile, Result } from './core/convert';
+import { isGameFile } from './core/files';
 import { screenPixels } from './core/screen';
-import type { ConvertRequest, ConvertResponse } from './worker';
+import type { ConvertResponse } from './worker';
 
 type StepState = 'waiting' | 'working' | 'done' | 'failed';
 type StepId = 'files' | 'loading' | 'converting';
@@ -16,12 +16,10 @@ const STEPS: { id: StepId; label: string }[] = [
 	{ id: 'converting', label: 'Converting them for the Spectrum' },
 ];
 
-interface Given {
-	path: string;
-	data: ArrayBuffer;
-}
+/** What the downloads are called, before .tap or .z80. */
+const NAME = 'freenukum';
 
-let given: Given[] | null = null;
+let given: InFile[] | null = null;
 let state: Record<StepId, StepState> = blank();
 let detail: Partial<Record<StepId, string>> = {};
 let result: Result | null = null;
@@ -55,20 +53,10 @@ const THEME_CYCLE: Theme[] = ['system', 'light', 'dark'];
 
 /**
  * The page follows the machine unless a reader says otherwise, and the
- * choice is remembered in this browser only. Every localStorage call is
- * wrapped: with site data blocked the accessor throws, and a colour
- * preference is not worth a page that will not start.
+ * choice is remembered in this browser only. index.html has already looked it
+ * up, so that the page never flashes the other colours.
  */
-function storedTheme(): Theme {
-	try {
-		const value = localStorage.getItem(THEME_KEY);
-		return value === 'light' || value === 'dark' ? value : 'system';
-	} catch {
-		return 'system';
-	}
-}
-
-let theme: Theme = storedTheme();
+let theme = (document.documentElement.dataset.theme ?? 'system') as Theme;
 
 function applyTheme(next: Theme): void {
 	theme = next;
@@ -79,6 +67,8 @@ function applyTheme(next: Theme): void {
 	}
 	themeButton.textContent = next;
 	themeButton.setAttribute('aria-label', `Colour theme: ${next}. Press to change it.`);
+	// with site data blocked localStorage throws, and a colour preference is
+	// not worth a page that will not start
 	try {
 		if (next === 'system') {
 			localStorage.removeItem(THEME_KEY);
@@ -139,10 +129,7 @@ async function accept(picked: Picked[]): Promise<void> {
 	reset();
 	state.files = 'working';
 	render();
-	const paths = belowFolder(picked.map((p) => p.path));
-	const chosen = picked
-		.map((p, i) => ({ path: paths[i], file: p.file }))
-		.filter((p) => !isJunk(p.path) && isGameFile(p.path));
+	const chosen = picked.filter((p) => isGameFile(p.path));
 	if (chosen.length === 0) {
 		state.files = 'failed';
 		detail.files = "none of these are the game's: 1duke.zip, DN1SW20.SHR or .DN1 files";
@@ -150,16 +137,18 @@ async function accept(picked: Picked[]): Promise<void> {
 		return;
 	}
 	try {
-		given = await Promise.all(chosen.map(async (p) => ({ path: p.path, data: await p.file.arrayBuffer() })));
+		given = await Promise.all(
+			chosen.map(async ({ path, file }) => ({ path, bytes: new Uint8Array(await file.arrayBuffer()) })),
+		);
 	} catch (e) {
 		state.files = 'failed';
 		detail.files = escapeHtml(`could not be read: ${(e as Error).message}`);
 		render();
 		return;
 	}
-	const kb = Math.round(given.reduce((n, g) => n + g.data.byteLength, 0) / 1024);
+	const kb = Math.round(given.reduce((n, g) => n + g.bytes.length, 0) / 1024);
 	state.files = 'done';
-	detail.files = `${given.length === 1 ? escapeHtml(given[0].path) : `${given.length} files`} &middot; ${kb}KB`;
+	detail.files = `${given.length === 1 ? escapeHtml(chosen[0].file.name) : `${given.length} files`} &middot; ${kb}KB`;
 	convert();
 }
 
@@ -172,8 +161,6 @@ function convert(): void {
 	result = null;
 	state.loading = state.converting = 'waiting';
 	detail.loading = detail.converting = '';
-	// the worker takes its own copies, so that Try again has them still
-	const request: ConvertRequest = { files: given.map((g) => ({ path: g.path, bytes: g.data.slice(0) })) };
 	worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 	let current: 'loading' | 'converting' = 'loading';
 	worker.onmessage = (event: MessageEvent<ConvertResponse>) => {
@@ -206,10 +193,7 @@ function convert(): void {
 	};
 	started = Date.now();
 	ticker = window.setInterval(render, 1000);
-	worker.postMessage(
-		request,
-		request.files.map((f) => f.bytes),
-	);
+	worker.postMessage(given);
 	render();
 }
 
