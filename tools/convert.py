@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Neil Rackett
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Turn a folder of FreeNukum-format data into Spectrum memory banks.
+"""Turn the shareware episode's data into Spectrum memory banks.
 
-    convert.py <data folder> <output folder>
+    convert.py <data folder, or 1duke.zip> <output folder>
 
-The input is the layout FreeNukum reads: BACKn, SOLIDn, ANIMn, OBJECTn, MANn
+The input is what FreeNukum reads: BACKn, SOLIDn, ANIMn, OBJECTn, MANn
 and NUMBERS (tiles, five bytes to every eight pixels), WORLDALn (levels, a
 128x90 grid of little-endian words) and the two sound files. The output is one
 bankN.bin per 16K bank, which pack.py puts on a tape or in a snapshot.
 
-This module imports nothing outside the standard library and does no I/O but
-through convert(), so the web page can run the very same code.
+convert() does no I/O and needs nothing outside the standard library, so the
+web page runs the very same code.
 
 Bank layout (everything is seen at $C000):
 
@@ -27,6 +27,8 @@ Bank layout (everything is seen at $C000):
 
 import os
 import sys
+
+import shareware
 
 W, H = 128, 90
 TILES = 384
@@ -747,12 +749,7 @@ def convert(files, warn=lambda s: None):
 def main(argv):
     if len(argv) != 3:
         raise SystemExit(__doc__.split("\n\n")[1])
-    files = {}
-    for name in os.listdir(argv[1]):
-        path = os.path.join(argv[1], name)
-        if os.path.isfile(path):
-            with open(path, "rb") as f:
-                files[name.upper()] = f.read()
+    files = shareware.read(argv[1])
     try:
         banks, report = convert(files, lambda s: print("warning:", s))
     except DataError as e:

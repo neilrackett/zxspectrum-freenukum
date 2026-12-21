@@ -9,9 +9,9 @@
 #                        dist/freenukum.tap and dist/freenukum.z80
 #   make test            the tests, on the host: needs python3 and a C compiler
 #
-# The game's data is not here: put the shareware episode's .DN1 files in data/
-# or say where they are with DATA=path/to/folder (inside this folder, as that
-# is all the container can see).
+# The game's data is not here: put the shareware episode, as 1duke.zip or its
+# .DN1 files, in data/ or say where it is with DATA=path/to/folder (inside
+# this folder, as that is all the container can see).
 
 NAME := freenukum
 DATA := data
@@ -22,18 +22,18 @@ SRCS := src/crt.asm src/main.c src/screen.c src/hero.c src/actors.c src/core.asm
 
 # The engine brings its own start-up (crt.asm), and everything is assembled
 # into one block from $7300. zsdcc's best effort is worth the wait.
+EFFORT := 100000
 CFLAGS := +zx -vn -SO3 -clib=sdcc_iy --no-crt --opt-code-size \
 	--max-allocs-per-node$(EFFORT) -m -Isrc
-EFFORT := 100000
 
 .NOTPARALLEL:
 .PHONY: all test clean
 
-ifneq ($(wildcard $(DATA)/WORLDAL1.DN1),)
+ifneq ($(wildcard $(DATA)/WORLDAL1.DN1 $(DATA)/*.zip $(DATA)/*.SHR),)
 all: $(DIST)/$(NAME).tap
 else
 all: $(BUILD)/engine.bin
-	@echo "No $(DATA)/WORLDAL1.DN1, so only the engine was built: see README.md"
+	@echo "No game data in $(DATA), so only the engine was built: see README.md"
 endif
 
 $(BUILD) $(DIST):
@@ -43,7 +43,7 @@ $(BUILD)/engine.bin: $(SRCS) src/game.h tools/checkfit.py | $(BUILD)
 	zcc $(CFLAGS) $(SRCS) -o $(BUILD)/engine
 	python3 tools/checkfit.py $(BUILD) $@
 
-$(BUILD)/banks/bank1.bin: $(wildcard $(DATA)/*) tools/convert.py | $(BUILD)
+$(BUILD)/banks/bank1.bin: $(wildcard $(DATA)/*) tools/convert.py tools/shareware.py | $(BUILD)
 	python3 tools/convert.py $(DATA) $(BUILD)/banks
 
 $(DIST)/$(NAME).tap: $(BUILD)/engine.bin $(BUILD)/banks/bank1.bin tools/pack.py | $(DIST)
