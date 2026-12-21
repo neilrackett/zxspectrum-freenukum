@@ -600,8 +600,15 @@ def read_sounds(files):
 
 # ---------------------------------------------------------------- pictures
 
+# Duke's eyes on the title, as cells. Each shares its cell with an eyebrow,
+# so left to itself a cell goes yellow for the brow and loses the eye: these
+# are drawn in black on his skin instead, red or bright red.
+EYES = {(8, 10), (10, 10)}
+SKIN = (4, 12)
+
+
 def picture(raw, name):
-    """A 320x200 picture, four planes one after another, as a screen."""
+    """The title: 320x200, four planes one after another, as a screen."""
     if len(raw) < 32000:
         raise DataError(f"{name} is {len(raw)} bytes; a picture is 32000")
     planes = [raw[i * 8000:(i + 1) * 8000] for i in range(4)]
@@ -615,6 +622,8 @@ def picture(raw, name):
         for cx in range(32):
             px = [pixel((cx * 8 + x) * 5 // 4, (cy * 8 + y) * 25 // 24)
                   for y in range(8) for x in range(8)]
+            if (cx, cy) in EYES:
+                px = [p if p in SKIN else 0 for p in px]
             rows, attr = static_cell(px)
             at = ((cy & 24) << 8) | ((cy & 7) << 5) | cx
             for y in range(8):
