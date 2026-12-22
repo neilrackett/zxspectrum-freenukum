@@ -103,7 +103,7 @@ class Play(unittest.TestCase):
         self.assertIn(g.hero("x") - x, (7, 8, 9))
         g.ticks(3)
         tops = []
-        g.ticks(2, "SPACE")
+        g.ticks(2, "M")
         for _ in range(16):
             tops.append(g.hero("y"))
             g.ticks(1)
@@ -127,7 +127,7 @@ class Play(unittest.TestCase):
             g.hero("dir", 1)
             g.ticks(1)
             before = len(g.all(t))
-            g.ticks(2, "M")
+            g.ticks(2, "SPACE")
             g.ticks(8)
             self.assertEqual(len(g.all(t)), before - 1, (t, x, y))
             opened += 1
@@ -147,7 +147,7 @@ class Play(unittest.TestCase):
         g.hero("dir", 1)
         g.go(2 * x - 3, 2 * y, 0)
         score = g.score()
-        g.ticks(2, "M")
+        g.ticks(2, "SPACE")
         g.ticks(3)
         self.assertEqual(tile(x, y), wall - 1)
         self.assertFalse(g.solid(2 * x, 2 * y))
@@ -235,7 +235,7 @@ class Play(unittest.TestCase):
             side = -4 if not g.solid(x - 4, y) else 4
             g.go(x + side, y - 2, 0)
             g.hero("dir", 1 if side < 0 else 255)
-            g.ticks(2, "M")
+            g.ticks(2, "SPACE")
             g.ticks(3)
             self.assertTrue(g.peek("_lasers_off"), f"level {n}")
         self.assertTrue(tried)
@@ -307,7 +307,7 @@ class Play(unittest.TestCase):
             g.go(x - 3 if left else x + 5, y, 0)
             g.hero("dir", 1 if left else 255)
             g.hero("immune", 9)
-            g.ticks(2, "M")
+            g.ticks(2, "SPACE")
             g.ticks(1)
 
     def test_boss(self):
@@ -315,6 +315,20 @@ class Play(unittest.TestCase):
         self.beat(g)
         self.assertTrue(g.until_playing(300, False))
         self.assertTrue(g.peek("_passed"))
+
+    def test_buttons(self):
+        for keys, does in ((["SPACE"], "fire"), (["0"], "fire"),
+                           (["SHIFT", "0"], "fire"), (["M"], "jump"),
+                           (["Q"], "jump"), (["SHIFT", "7"], "jump"),
+                           (["A"], None), (["X"], "quit"),
+                           (["SHIFT", "SPACE"], "quit")):
+            g = play(1)
+            g.ticks(40)
+            g.ticks(2, *keys)
+            did = {"fire": g.hero("shooting"), "jump": g.hero("flying"),
+                   "quit": g.ticks(1) == 12}    # no tick came: on the title
+            self.assertEqual([k for k, v in did.items() if v],
+                             [does] if does else [], keys)
 
     def test_help(self):
         if not roms():

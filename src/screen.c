@@ -123,8 +123,8 @@ void message(const char *s)
 static const char *const keys_help[] = {
   "O/P or 5/8 Walk",
   "Q or 7     Use or jump",
-  "Space      Jump",
-  "M or 0     Fire or start",
+  "Space or 0 Fire or start",
+  "M          Jump",
   "X          Quit to title",
   "H          Help"
 };

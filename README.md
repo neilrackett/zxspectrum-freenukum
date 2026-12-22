@@ -26,12 +26,12 @@ The converter runs in your browser and uploads nothing.
 | ------------------ | -------- | -------------------------------------------------------------- |
 | O / P, or 5 / 8    | ← / →    | Walk left / right                                              |
 | Q, or 7            | ↑        | Use a lift, door, teleporter or panel; jump if there is nothing to use |
-| Space              |          | Jump                                                           |
-| M, or 0            | Fire     | Fire                                                           |
+| Space, or 0        | Fire     | Fire                                                           |
+| M                  |          | Jump                                                           |
 | X, or Shift+Space  |          | Quit to the title                                              |
 | H                  |          | Help                                                           |
 
-Fire or Space starts a game from the title, which is also when a Kempston joystick is looked for.
+Fire starts a game from the title, which is also when a Kempston joystick is looked for.
 
 ## Requirements
 
