@@ -121,10 +121,9 @@ void message(const char *s)
 
 /* The controls, a line each: MSGWIDTH letters at most */
 static const char *const keys_help[] = {
-  "O/P or 5/8 Walk",
-  "Q or 7     Use or jump",
-  "Space or 0 Fire or start",
-  "M          Jump",
+  "Q or 7     Jump or use",
+  "W or 0     Fire or start",
+  "O/P or 5/8 Left/right",
   "X          Quit to title",
   "H          Help"
 };
@@ -132,14 +131,14 @@ static const char *const keys_help[] = {
 void help(void)
 {
   u8 i;
-  box(kempston ? MSGROW + 8 : MSGROW + 7);
+  box(kempston ? MSGROW + 7 : MSGROW + 6);
   light = 1;
-  for (i = 0; i < 6; i++) text(MSGCOL, MSGROW + i, MSGATTR, keys_help[i]);
+  for (i = 0; i < 5; i++) text(MSGCOL, MSGROW + i, MSGATTR, keys_help[i]);
   if (kempston) {
-    text(MSGCOL, MSGROW + 7, MSGATTR, "Joystick   Walk and fire");
-    text(MSGCOL, MSGROW + 8, MSGATTR, "Push up    Use or jump");
+    text(MSGCOL, MSGROW + 6, MSGATTR, "Joystick   Walk and fire");
+    text(MSGCOL, MSGROW + 7, MSGATTR, "Push up    Jump or use");
   } else
-    text(MSGCOL, MSGROW + 7, MSGATTR, "No Kempston joystick");
+    text(MSGCOL, MSGROW + 6, MSGATTR, "No Kempston joystick");
   light = 0;
   box_done();
 }
@@ -233,7 +232,7 @@ again:
     wait_frame();
     rnd();
     k = controls();
-    if (k & (K_FIRE | K_JUMP)) break;
+    if (k & (K_FIRE | K_START)) break;
     if (k & K_HELP) {
       help();
       goto again;

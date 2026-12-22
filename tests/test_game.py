@@ -103,12 +103,22 @@ class Play(unittest.TestCase):
         self.assertIn(g.hero("x") - x, (7, 8, 9))
         g.ticks(3)
         tops = []
-        g.ticks(2, "M")
+        g.ticks(2, "Q")
         for _ in range(16):
             tops.append(g.hero("y"))
             g.ticks(1)
         self.assertIn(y - min(tops), (6, 7, 8))
         self.assertEqual(g.hero("y"), y)
+
+    def test_run_jump_and_shoot(self):
+        g = play(1)
+        g.ticks(40)
+        g.ticks(8, "P")                         # out from under a block
+        x, y = g.hero("x"), g.hero("y")
+        g.ticks(4, "P", "Q", "W", "O")          # O is a real keyboard's ghost
+        self.assertEqual(g.hero("x") - x, 4)
+        self.assertLess(g.hero("y"), y - 3)
+        self.assertTrue(g.hero("shooting"))
 
     def test_boxes(self):
         g = play(1)
@@ -127,7 +137,7 @@ class Play(unittest.TestCase):
             g.hero("dir", 1)
             g.ticks(1)
             before = len(g.all(t))
-            g.ticks(2, "SPACE")
+            g.ticks(2, "W")
             g.ticks(8)
             self.assertEqual(len(g.all(t)), before - 1, (t, x, y))
             opened += 1
@@ -147,7 +157,7 @@ class Play(unittest.TestCase):
         g.hero("dir", 1)
         g.go(2 * x - 3, 2 * y, 0)
         score = g.score()
-        g.ticks(2, "SPACE")
+        g.ticks(2, "W")
         g.ticks(3)
         self.assertEqual(tile(x, y), wall - 1)
         self.assertFalse(g.solid(2 * x, 2 * y))
@@ -235,7 +245,7 @@ class Play(unittest.TestCase):
             side = -4 if not g.solid(x - 4, y) else 4
             g.go(x + side, y - 2, 0)
             g.hero("dir", 1 if side < 0 else 255)
-            g.ticks(2, "SPACE")
+            g.ticks(2, "W")
             g.ticks(3)
             self.assertTrue(g.peek("_lasers_off"), f"level {n}")
         self.assertTrue(tried)
@@ -290,7 +300,7 @@ class Play(unittest.TestCase):
         g.hero("health", 0)
         g.ticks(20)
         for _ in range(40):
-            g.tap_key("M")
+            g.tap_key("SPACE")
         self.assertTrue(g.peek("_playing"))
         self.assertEqual(g.hero("health"), 8)
 
@@ -307,7 +317,7 @@ class Play(unittest.TestCase):
             g.go(x - 3 if left else x + 5, y, 0)
             g.hero("dir", 1 if left else 255)
             g.hero("immune", 9)
-            g.ticks(2, "SPACE")
+            g.ticks(2, "W")
             g.ticks(1)
 
     def test_boss(self):
@@ -317,11 +327,11 @@ class Play(unittest.TestCase):
         self.assertTrue(g.peek("_passed"))
 
     def test_buttons(self):
-        for keys, does in ((["SPACE"], "fire"), (["0"], "fire"),
-                           (["SHIFT", "0"], "fire"), (["M"], "jump"),
-                           (["Q"], "jump"), (["SHIFT", "7"], "jump"),
-                           (["A"], None), (["X"], "quit"),
-                           (["SHIFT", "SPACE"], "quit")):
+        for keys, does in ((["Q"], "jump"), (["7"], "jump"),
+                           (["SHIFT", "7"], "jump"), (["W"], "fire"),
+                           (["0"], "fire"), (["SHIFT", "0"], "fire"),
+                           (["SPACE"], None), (["M"], None), (["A"], None),
+                           (["X"], "quit"), (["SHIFT", "SPACE"], "quit")):
             g = play(1)
             g.ticks(40)
             g.ticks(2, *keys)
@@ -337,7 +347,7 @@ class Play(unittest.TestCase):
         font = {rom[at:at + 8]: chr((at - 0x3C00) // 8)
                 for at in range(0x3D00, 0x3FF8, 8)}
         for joy, last in (0xFF, "No Kempston joystick"), \
-                (0, "Push up    Use or jump"):
+                (0, "Push up    Jump or use"):
             g = Game()
             g.z80(read(SNAP))
             g.var("kempston").value = joy
@@ -349,11 +359,11 @@ class Play(unittest.TestCase):
             lines = ["".join(font.get(bytes(
                 help_[(row & 24) << 8 | y << 8 | (row & 7) << 5 | col]
                 for y in range(8)), "?") for col in range(4, 28)).rstrip()
-                for row in range(7, 16)]
-            self.assertEqual(lines[0], "O/P or 5/8 Walk")
+                for row in range(7, 15)]
+            self.assertEqual(lines[0], "Q or 7     Jump or use")
             self.assertIn(last, lines)
             self.assertNotIn("?", "".join(lines))
-            g.tap_key("M")                      # away with it, and no start
+            g.tap_key("SPACE")                      # away with it, and no start
             g.run(60)
             self.assertEqual(g.screen(), title)
 
@@ -400,14 +410,14 @@ class Play(unittest.TestCase):
             for _ in range(25):
                 g.go(*rnd.choice(spots), 1)
                 g.hero("immune", 16)
-                keys = [k for k in ("O", "P", "SPACE", "M", "Q")
+                keys = [k for k in ("O", "P", "W", "Q")
                         if rnd.random() < .45]
                 g.ticks(12, *keys)
                 for _ in range(8):
                     if not g.peek("_playing"):
                         g.run(6)                # a new level is on its way
                     elif g.ticks(1) == 12:
-                        g.tap_key("M")          # a message is in the way
+                        g.tap_key("SPACE")          # a message is in the way
                     else:
                         break
             changed = [hex(a) for a, was in enumerate(code, g.symbols["_start"])

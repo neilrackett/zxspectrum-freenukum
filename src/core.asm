@@ -1238,9 +1238,9 @@ sp_use: di
 
 ; ------------------------------------------------------------------ control
 
-; uint8_t keys_read(void): 1 right, 2 left, 8 up/use, 16 fire, 32 jump,
-; 64 quit, 128 help
-;   O 5 left   P 8 right   Q 7 up   SPACE 0 fire   M jump
+; uint8_t keys_read(void): 1 right, 2 left, 8 up, 16 fire, 32 start, 64 quit,
+; 128 help
+;   O 5 left   P 8 right   Q 7 up   W 0 fire   SPACE start
 ;   BREAK (shift and space) or X quit   H help
 _keys_read:
         ld      l,0
@@ -1274,12 +1274,11 @@ k6:     ld      b,$FB                   ; Q W E R T
         rra
         jr      c,k7
         set     3,l
-k7:     ld      b,$7F                   ; SPACE SYM M N B
-        in      a,(c)
-        rra
+k7:     rra
         jr      c,k8
         set     4,l
-k8:     rra
+k8:     ld      b,$7F                   ; SPACE SYM M N B
+        in      a,(c)
         rra
         jr      c,k9
         set     5,l
@@ -1295,11 +1294,9 @@ k10:    ld      b,$FE                   ; SHIFT Z X C V
         set     6,l
 k11:    rra
         ret     c
-        ld      b,$7F                   ; shift, and space: not shift and 0,
-        in      a,(c)                   ; which is DELETE and fires
-        rra
-        ret     c
-        res     4,l
+        bit     5,l                     ; shift and space
+        ret     z
+        res     5,l
         set     6,l
         ret
 

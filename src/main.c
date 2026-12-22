@@ -149,8 +149,10 @@ static u8 play_level(u8 n)
     hero.walking = 0;
     if (!hero.hidden && hero.health) {
       i = k & (K_LEFT | K_RIGHT);
-      if (i == K_LEFT || i == K_RIGHT) {
-        dir = i == K_LEFT ? -1 : 1;
+      if (i) {
+        /* Both is on as he was. A real keyboard has no diodes, so P, Q and W
+         * held together read as O too. */
+        dir = i == K_LEFT ? -1 : i == K_RIGHT ? 1 : hero.dir;
         hero.walking = 1;
         if (hero.dir != dir) {
           hero.dir = dir;
@@ -162,7 +164,6 @@ static u8 play_level(u8 n)
       } else if (!(k & K_UP) && (was & K_UP)) {
         use_stop();
       }
-      if (pressed & K_JUMP) hero_jump();
       if (pressed & K_FIRE) shot_fire();
       hero.shooting = (k & K_FIRE) != 0;
     }

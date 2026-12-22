@@ -42,7 +42,7 @@ extern u16 spr_id, scan_end, lz_ptr, snd_table;
 #define K_LEFT  2
 #define K_UP    8               /* 4 is the joystick's down, not used */
 #define K_FIRE  16
-#define K_JUMP  32
+#define K_START 32              /* or go on; nothing in a level */
 #define K_QUIT  64
 #define K_HELP  128
 
