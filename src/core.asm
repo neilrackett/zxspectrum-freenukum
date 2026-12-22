@@ -1240,7 +1240,7 @@ sp_use: di
 
 ; uint8_t keys_read(void): 1 right, 2 left, 8 up, 16 fire, 32 start, 64 quit,
 ; 128 help
-;   O 5 left   P 8 right   Q 7 up   W 0 fire   SPACE start
+;   O left   P right   Q up   W fire   SPACE start
 ;   BREAK (shift and space) or X quit   H help
 _keys_read:
         ld      l,0
@@ -1252,47 +1252,30 @@ _keys_read:
 k1:     rra
         jr      c,k2
         set     1,l
-k2:     ld      b,$F7                   ; 1 2 3 4 5
-        in      a,(c)
-        bit     4,a
-        jr      nz,k3
-        set     1,l
-k3:     ld      b,$EF                   ; 0 9 8 7
+k2:     ld      b,$FB                   ; Q W E R T
         in      a,(c)
         rra
+        jr      c,k3
+        set     3,l
+k3:     rra
         jr      c,k4
         set     4,l
-k4:     rra
+k4:     ld      b,$7F                   ; SPACE SYM M N B
+        in      a,(c)
         rra
         jr      c,k5
-        set     0,l
-k5:     rra
-        jr      c,k6
-        set     3,l
-k6:     ld      b,$FB                   ; Q W E R T
-        in      a,(c)
-        rra
-        jr      c,k7
-        set     3,l
-k7:     rra
-        jr      c,k8
-        set     4,l
-k8:     ld      b,$7F                   ; SPACE SYM M N B
-        in      a,(c)
-        rra
-        jr      c,k9
         set     5,l
-k9:     ld      b,$BF                   ; ENTER L K J H
+k5:     ld      b,$BF                   ; ENTER L K J H
         in      a,(c)
         bit     4,a
-        jr      nz,k10
+        jr      nz,k6
         set     7,l
-k10:    ld      b,$FE                   ; SHIFT Z X C V
+k6:     ld      b,$FE                   ; SHIFT Z X C V
         in      a,(c)
         bit     2,a
-        jr      nz,k11
+        jr      nz,k7
         set     6,l
-k11:    rra
+k7:     rra
         ret     c
         bit     5,l                     ; shift and space
         ret     z

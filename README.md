@@ -24,9 +24,9 @@ The converter runs in your browser and uploads nothing.
 
 | Key                | Kempston | Action                                                         |
 | ------------------ | -------- | -------------------------------------------------------------- |
-| Q, or 7            | ↑        | Jump; or use a lift, door, teleporter or panel, if there is one |
-| W, or 0            | Fire     | Fire                                                           |
-| O / P, or 5 / 8    | ← / →    | Walk left / right                                              |
+| Q                  | ↑        | Jump; or use a lift, door, teleporter or panel, if there is one |
+| W                  | Fire     | Fire                                                           |
+| O / P              | ← / →    | Walk left / right                                              |
 | X, or Shift+Space  |          | Quit to the title                                              |
 | H                  |          | Help                                                           |
 

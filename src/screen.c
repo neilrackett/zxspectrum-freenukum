@@ -121,9 +121,9 @@ void message(const char *s)
 
 /* The controls, a line each: MSGWIDTH letters at most */
 static const char *const keys_help[] = {
-  "Q or 7     Jump or use",
-  "W or 0     Fire or start",
-  "O/P or 5/8 Left/right",
+  "Q          Jump or use",
+  "W          Fire or start",
+  "O/P        Left/right",
   "X          Quit to title",
   "H          Help"
 };

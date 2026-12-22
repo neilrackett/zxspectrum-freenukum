@@ -327,10 +327,8 @@ class Play(unittest.TestCase):
         self.assertTrue(g.peek("_passed"))
 
     def test_buttons(self):
-        for keys, does in ((["Q"], "jump"), (["7"], "jump"),
-                           (["SHIFT", "7"], "jump"), (["W"], "fire"),
-                           (["0"], "fire"), (["SHIFT", "0"], "fire"),
-                           (["SPACE"], None), (["M"], None), (["A"], None),
+        for keys, does in ((["Q"], "jump"), (["W"], "fire"),
+                           (["SPACE"], None), (["7"], None), (["0"], None),
                            (["X"], "quit"), (["SHIFT", "SPACE"], "quit")):
             g = play(1)
             g.ticks(40)
@@ -339,6 +337,13 @@ class Play(unittest.TestCase):
                    "quit": g.ticks(1) == 12}    # no tick came: on the title
             self.assertEqual([k for k, v in did.items() if v],
                              [does] if does else [], keys)
+        g = play(1)
+        g.ticks(40)
+        x = g.hero("x")
+        g.ticks(4, "5")
+        g.ticks(4, "8")
+        self.assertFalse(g.hero("walking"))
+        self.assertEqual(g.hero("x"), x)        # the numbers do nothing
 
     def test_help(self):
         if not roms():
@@ -360,7 +365,7 @@ class Play(unittest.TestCase):
                 help_[(row & 24) << 8 | y << 8 | (row & 7) << 5 | col]
                 for y in range(8)), "?") for col in range(4, 28)).rstrip()
                 for row in range(7, 15)]
-            self.assertEqual(lines[0], "Q or 7     Jump or use")
+            self.assertEqual(lines[0], "Q          Jump or use")
             self.assertIn(last, lines)
             self.assertNotIn("?", "".join(lines))
             g.tap_key("SPACE")                      # away with it, and no start
