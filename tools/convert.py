@@ -655,6 +655,8 @@ def picture(raw, name):
                          for row in cut(left, top, right, bottom)], to))
         # and out of the picture, with the shadow round it
         fill(old, 0, left - 1, top - 1, right + 1, min(200, bottom + 2))
+    # a star in the cells of the board's top edge would be as white as that is
+    fill(old, 0, 0, 8, 320, 12)
 
     new = [[old[y * 25 // 24][x * 5 // 4] for x in range(256)]
            for y in range(192)]
