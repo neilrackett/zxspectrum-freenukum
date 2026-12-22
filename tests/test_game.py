@@ -12,7 +12,7 @@ import random
 import unittest
 
 import names
-from spectrum import ROOT, Spectrum, read
+from spectrum import ROOT, Spectrum, read, roms
 
 SNAP = os.path.join(ROOT, "dist", "freenukum.z80")
 TAPE = os.path.join(ROOT, "dist", "freenukum.tap")
@@ -315,6 +315,33 @@ class Play(unittest.TestCase):
         self.beat(g)
         self.assertTrue(g.until_playing(300, False))
         self.assertTrue(g.peek("_passed"))
+
+    def test_help(self):
+        if not roms():
+            self.skipTest("no ROMs")
+        rom = roms()[1]
+        font = {rom[at:at + 8]: chr((at - 0x3C00) // 8)
+                for at in range(0x3D00, 0x3FF8, 8)}
+        for joy, last in (0xFF, "No Kempston joystick"), \
+                (0, "Push up    Use or jump"):
+            g = Game()
+            g.z80(read(SNAP))
+            g.var("kempston").value = joy
+            g.run(150)
+            title = g.screen()
+            g.tap_key("H")
+            g.run(20)
+            help_ = g.screen()
+            lines = ["".join(font.get(bytes(
+                help_[(row & 24) << 8 | y << 8 | (row & 7) << 5 | col]
+                for y in range(8)), "?") for col in range(4, 28)).rstrip()
+                for row in range(7, 16)]
+            self.assertEqual(lines[0], "O/P or 5/8 Walk")
+            self.assertIn(last, lines)
+            self.assertNotIn("?", "".join(lines))
+            g.tap_key("M")                      # away with it, and no start
+            g.run(60)
+            self.assertEqual(g.screen(), title)
 
     def test_kempston(self):
         g = play(1)

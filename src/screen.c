@@ -5,6 +5,7 @@
 #include "game.h"
 
 u8 hud_dirty, kempston;
+static u8 light;                /* letters as they are in the ROM, not bold */
 
 #define FONT ((const u8 *)0x3C00)       /* the ROM's, from a space at $3D00 */
 
@@ -34,7 +35,7 @@ static void glyph(u8 col, u8 row, u8 attr, u8 c)
     s = FONT + ((u16)c << 3);
     for (i = 8; i; i--, d += 256) {
       b = *s++;
-      *d = b | (b >> 1);                /* the ROM's letters, bold */
+      *d = light ? b : b | (b >> 1);
     }
   }
 }
@@ -95,25 +96,52 @@ static u8 wrap(const char *p, u8 print)
   return row;
 }
 
-/* A box over the window until a key is pressed */
-void message(const char *s)
+/* An empty box over the window, for text down to its last row */
+static void box(u8 last)
 {
-  u8 row, col, last = wrap(s, 0);
+  u8 row, col;
   for (row = MSGROW - 1; row <= last + 1; row++)
     for (col = MSGCOL - 1; col < MSGCOL + MSGWIDTH + 1; col++)
       glyph(col, row, MSGATTR, ' ');
-  wrap(s, 1);
+}
+
+static void box_done(void)
+{
   wait_key();
   r_forget();
 }
 
+/* A box until a key is pressed */
+void message(const char *s)
+{
+  box(wrap(s, 0));
+  wrap(s, 1);
+  box_done();
+}
+
+/* The controls, a line each: MSGWIDTH letters at most */
+static const char *const keys_help[] = {
+  "O/P or 5/8 Walk",
+  "Q or 7     Use or jump",
+  "Space      Jump",
+  "M or 0     Fire or start",
+  "X          Quit to title",
+  "H          Help"
+};
+
 void help(void)
 {
-  message(kempston
-    ? "KEMPSTON JOYSTICK FOUND: PUSH UP TO USE THINGS OR JUMP. "
-      "KEYS: O, P, Q, SPACE: JUMP, M: FIRE, X: QUIT."
-    : "O,P: WALK  Q: USE OR JUMP  SPACE: JUMP  M: FIRE  X: QUIT. "
-      "CURSOR KEYS AND 0 WORK TOO. NO KEMPSTON JOYSTICK FOUND.");
+  u8 i;
+  box(kempston ? MSGROW + 8 : MSGROW + 7);
+  light = 1;
+  for (i = 0; i < 6; i++) text(MSGCOL, MSGROW + i, MSGATTR, keys_help[i]);
+  if (kempston) {
+    text(MSGCOL, MSGROW + 7, MSGATTR, "Joystick   Walk and fire");
+    text(MSGCOL, MSGROW + 8, MSGATTR, "Push up    Use or jump");
+  } else
+    text(MSGCOL, MSGROW + 7, MSGATTR, "No Kempston joystick");
+  light = 0;
+  box_done();
 }
 
 /* ------------------------------------------------------------- the panel */
@@ -190,7 +218,7 @@ static u8 joy_there(void)
 
 void title(void)
 {
-  u8 k, tick = 0;
+  u8 k;
 
 again:
   directory(DIR_TITLE);
@@ -199,17 +227,11 @@ again:
     lz_open();
     lz_unpack(0x4000 + 6912);
   }
-  text(6, 21, 0x46, "FIRE: START  H: HELP");
   kempston = joy_there();
   let_go();
   for (;;) {
     wait_frame();
     rnd();
-    if (!(++tick & 15)) {
-      u8 i;
-      for (i = 0; i < 11; i++)
-        *(u8 *)(0x5800 + 21 * 32 + 6 + i) = (tick & 16) ? 0x46 : 0x42;
-    }
     k = controls();
     if (k & (K_FIRE | K_JUMP)) break;
     if (k & K_HELP) {

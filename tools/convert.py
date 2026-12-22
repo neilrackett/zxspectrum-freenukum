@@ -604,6 +604,14 @@ def read_sounds(files):
 EYES = {(8, 10), (10, 10)}
 SKIN = (4, 12)
 
+# The logo's letters are in camouflage with a grey edge and a black shadow, on
+# a grey board: too much for a cell. So these cells of it (left, top, right,
+# bottom) are black inside the board's edge, with only the camouflage on them,
+# each cell all in the green or brown that it has most of. Its forty lines are
+# just five rows of cells, so none is dropped; they start here in the picture.
+LOGO, LOGO_LINE = (1, 2, 31, 7), 17
+CAMOUFLAGE = (2, 10, 6)
+
 
 # The title's lettering. Made smaller with the rest it would lose a column in
 # five, and its darker half to black, but all of it fits a Spectrum's screen at
@@ -655,6 +663,18 @@ def picture(raw, name):
         fill(new, 0, x & ~7, y & ~7, (x + len(part[0]) + 7) & ~7,
              (y + len(part) + 7) & ~7)
         paste(new, part, x, y)
+
+    left, top, right, bottom = LOGO
+    for cy in range(top, bottom):
+        line = LOGO_LINE + (cy - top) * 8
+        for cx in range(left, right):
+            part = cut(cx * 10, line, cx * 10 + 10, line + 8)
+            most = max(CAMOUFLAGE, key=sum(part, []).count)
+            # a pixel is five quarters of one in the picture: set if most are
+            paste(new, [[most if sum(row[q // 4] in CAMOUFLAGE
+                                     for q in range(x * 5, x * 5 + 5)) > 2
+                         else 0 for x in range(8)] for row in part],
+                  cx * 8, cy * 8)
 
     out = bytearray(6912)
     for cy in range(24):

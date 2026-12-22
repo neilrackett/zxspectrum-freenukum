@@ -31,7 +31,7 @@ The converter runs in your browser and uploads nothing.
 | X, or Shift+Space  |          | Quit to the title                                              |
 | H                  |          | Help                                                           |
 
-A Kempston joystick is looked for when the title appears.
+Fire or Space starts a game from the title, which is also when a Kempston joystick is looked for.
 
 ## Requirements
 

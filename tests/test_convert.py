@@ -114,6 +114,15 @@ class Title(unittest.TestCase):
             at = (y & 0xC0) << 5 | (y & 7) << 8 | (y & 0x38) << 2 | x >> 3
             self.assertEqual(screen[at] >> (7 - (x & 7)) & 1, ink, (x, y))
 
+    def test_logo_is_camouflage_on_black(self):
+        rnd = random.Random(8)
+        raw = bytes(rnd.randrange(256) for _ in range(32000))
+        screen = convert.picture(raw, "DN.DN1")
+        left, top, right, bottom = convert.LOGO
+        found = {screen[6144 + y * 32 + x]
+                 for y in range(top, bottom) for x in range(left, right)}
+        self.assertEqual(found, {0x04, 0x44, 0x06})     # greens and brown
+
 
 class Output(unittest.TestCase):
     def test_tape(self):
