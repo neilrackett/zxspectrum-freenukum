@@ -605,21 +605,62 @@ EYES = {(8, 10), (10, 10)}
 SKIN = (4, 12)
 
 
+# The title's lettering. Made smaller with the rest it would lose a column in
+# five, and its darker half to black, but all of it fits a Spectrum's screen at
+# its own size. So it is copied: from (left, top, right, bottom) to (x, y),
+# each line of it within a row of cells, with these colours changed.
+LETTERING = [
+    # APOGEE SOFTWARE PRODUCTIONS, all of it white, and no stars behind
+    ((54, 2, 266, 9), (22, 1), {1: 0, 9: 0, 7: 15, 8: 15}),
+    # the sign about help
+    ((277, 75, 317, 91), (216, 72), {2: 0, 7: 15, 8: 15}),
+    # EPISODE ONE, all of it bright; the last line of its box is off the screen
+    ((49, 187, 271, 198), (20, 181), {4: 12}),
+]
+# The sign says to press F1, which here is H: the one in HELP will do
+SIGN_F1, SIGN_H, SIGN_KEY = (306, 78, 315, 83), (296, 84, 300, 89), (307, 78)
+
+
 def picture(raw, name):
     """The title: 320x200, four planes one after another, as a screen."""
     if len(raw) < 32000:
         raise DataError(f"{name} is {len(raw)} bytes; a picture is 32000")
-    planes = [raw[i * 8000:(i + 1) * 8000] for i in range(4)]
+    old = [[sum((raw[i * 8000 + y * 40 + (x >> 3)] >> (7 - (x & 7)) & 1) << i
+                for i in range(4)) for x in range(320)] for y in range(200)]
 
-    def pixel(x, y):
-        at, bit = y * 40 + (x >> 3), 7 - (x & 7)
-        return sum(((p[at] >> bit) & 1) << i for i, p in enumerate(planes))
+    def cut(left, top, right, bottom):
+        return [row[left:right] for row in old[top:bottom]]
+
+    def paste(to, part, x, y):
+        for i, row in enumerate(part):
+            to[y + i][x:x + len(row)] = row
+
+    def fill(to, colour, left, top, right, bottom):
+        paste(to, [[colour] * (right - left)] * (bottom - top), left, top)
+
+    key = cut(*SIGN_H)
+    fill(old, 15, *SIGN_F1)
+    paste(old, key, *SIGN_KEY)
+    letters = []
+    for (left, top, right, bottom), to, colours in LETTERING:
+        letters.append(([[colours.get(p, p) for p in row]
+                         for row in cut(left, top, right, bottom)], to))
+        # and out of the picture, with the shadow round it
+        fill(old, 0, left - 1, top - 1, right + 1, min(200, bottom + 2))
+
+    new = [[old[y * 25 // 24][x * 5 // 4] for x in range(256)]
+           for y in range(192)]
+    for part, (x, y) in letters:
+        # nothing else in its cells, to want a colour of its own
+        fill(new, 0, x & ~7, y & ~7, (x + len(part[0]) + 7) & ~7,
+             (y + len(part) + 7) & ~7)
+        paste(new, part, x, y)
 
     out = bytearray(6912)
     for cy in range(24):
         for cx in range(32):
-            px = [pixel((cx * 8 + x) * 5 // 4, (cy * 8 + y) * 25 // 24)
-                  for y in range(8) for x in range(8)]
+            px = [p for row in new[cy * 8:cy * 8 + 8]
+                  for p in row[cx * 8:cx * 8 + 8]]
             if (cx, cy) in EYES:
                 px = [p if p in SKIN else 0 for p in px]
             rows, attr = static_cell(px)

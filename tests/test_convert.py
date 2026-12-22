@@ -90,6 +90,31 @@ class Levels(unittest.TestCase):
             convert.convert(data(WORLDAL1=b"short"))
 
 
+class Title(unittest.TestCase):
+    def test_lettering_keeps_its_size(self):
+        rnd = random.Random(7)
+        raw = bytearray(rnd.randrange(256) for _ in range(32000))
+        on = {}
+        for (left, top, right, bottom), (x, y), _ in convert.LETTERING:
+            self.assertLessEqual(x + right - left, 256)
+            self.assertLessEqual(y + bottom - top, 192)
+            for v in range(top, bottom):
+                for u in range(left, right):
+                    ink = rnd.randrange(2)
+                    on[x + u - left, y + v - top] = u, v, ink
+                    for plane in range(4):      # white or black
+                        at = plane * 8000 + v * 40 + (u >> 3)
+                        bit = 128 >> (u & 7)
+                        raw[at] = raw[at] & ~bit | (bit if ink else 0)
+        screen = convert.picture(bytes(raw), "DN.DN1")
+        left, top, right, bottom = convert.SIGN_F1
+        for (x, y), (u, v, ink) in on.items():
+            if left <= u < right and top <= v < bottom:
+                continue                        # where F1 becomes H
+            at = (y & 0xC0) << 5 | (y & 7) << 8 | (y & 0x38) << 2 | x >> 3
+            self.assertEqual(screen[at] >> (7 - (x & 7)) & 1, ink, (x, y))
+
+
 class Output(unittest.TestCase):
     def test_tape(self):
         banks = {b: bytes([b]) * 100 for b in pack.BANKS}
