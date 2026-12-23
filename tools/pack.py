@@ -6,7 +6,7 @@
     pack.py <engine binary> <bank folder> <output stem>
 
 Writes <stem>.tap and <stem>.z80. Standard library only, and all in memory
-but for main(), so the web page runs this too.
+but for main().
 """
 
 import os

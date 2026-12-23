@@ -10,8 +10,7 @@ and NUMBERS (tiles, five bytes to every eight pixels), WORLDALn (levels, a
 128x90 grid of little-endian words) and the two sound files. The output is one
 bankN.bin per 16K bank, which pack.py puts on a tape or in a snapshot.
 
-convert() does no I/O and needs nothing outside the standard library, so the
-web page runs the very same code.
+convert() does no I/O, and nothing outside the standard library is needed.
 
 Bank layout (everything is seen at $C000):
 

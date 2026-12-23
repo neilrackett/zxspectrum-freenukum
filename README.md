@@ -14,7 +14,7 @@ Download it from the [latest release](https://github.com/neilrackett/zxspectrum-
 - `freenukum.z80`, a snapshot for an emulator
 - `freenukum.tap`, a tape for an emulator or a real machine: choose **Tape Loader** on the 128
 
-Or make the same files yourself: just drop the [freely distributable shareware episode, `1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip), on the [web converter](https://labs.neilrackett.com/zxspectrum-freenukum/). It runs in your browser and nothing is uploaded.
+Or [build](#build) the same files yourself from the freely distributable shareware episode, [`1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip).
 
 ## Controls
 
@@ -47,17 +47,6 @@ Fire or Space starts a game from the title, which is also when a Kempston joysti
 | `make test`                | the tests, on the host                                     |
 
 The tests play the built game in a small Spectrum emulator of their own (`tests/spectrum.c`): they open boxes and doors, ride lifts, beat Dr. Proton, go from the first level to the last and load the tape. They need `python3`, a C compiler and, for the text and the tape, the 128's ROMs, which they find in Fuse or in the folder `SPECTRUM_ROMS` names.
-
-### The web converter
-
-```sh
-zxcmd make build/engine.bin
-cd web
-pnpm install
-pnpm dev
-```
-
-The page runs the Makefile's own scripts, `tools/*.py`, through [Pyodide](https://pyodide.org), so it makes the same files. `.github/workflows/pages.yml` publishes it to the `gh-pages` branch on a push to `main`.
 
 ## Credits
 

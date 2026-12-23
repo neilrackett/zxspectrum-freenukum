@@ -7,7 +7,7 @@ That can be the files themselves, DN1SW20.SHR, the archive they came in, or
 the decoder, from FreeNukum for Atari ST's installer, is a Python port of
 zlib's contrib/blast by Mark Adler.
 
-Standard library only, as the web page runs this too.
+Standard library only.
 """
 
 import io
