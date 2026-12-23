@@ -2,8 +2,7 @@
 
 <img src="docs/title.png" alt="The title screen" width="512" height="384" /><img src="docs/level1.png" alt="Level 1" width="512" height="384" />
 
-A demake of Duke Nukem, Episode 1 (the shareware episode) for the ZX Spectrum 128K by
-[Neil Rackett](https://x.com/neilrackett)
+A demake of Duke Nukem, Episode 1 (the shareware episode) for the ZX Spectrum 128K by [Neil Rackett](https://neilrackett.com/zxspectrum)
 
 ## Introduction
 
@@ -14,7 +13,7 @@ Download it from the [latest release](https://github.com/neilrackett/zxspectrum-
 - `freenukum.z80`, a snapshot for an emulator
 - `freenukum.tap`, a tape for an emulator or a real machine: choose **Tape Loader** on the 128
 
-Or [build](#build) the same files yourself from the freely distributable shareware episode, [`1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip).
+It's fully working, but the colours are still a work in progress.
 
 ## Controls
 
@@ -36,7 +35,7 @@ Fire or Space starts a game from the title, which is also when a Kempston joysti
 ## Build
 
 1. Install [zxspectrum-toolkit-docker](https://neilrackett.com/zxspectrum/zxspectrum-toolkit-docker)
-1. Put `1duke.zip`, or the `.DN1` files, in a folder called `data`
+1. Put [`1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip), or the `.DN1` files, in a folder called `data`
 1. Run `zxcmd make`
 1. The tape and snapshot files are created in `dist`
 
