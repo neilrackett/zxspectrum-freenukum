@@ -1,0 +1,92 @@
+# Copyright (C) 2026 Neil Rackett
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Release
+
+# Rolling release: build freenukum.z80 and freenukum.tap, replace them on the
+# "latest" release and move the "latest" tag onto the commit they were built
+# from. The release's title and notes, and any other file on it, are left as
+# they are, and the names never change, so a download link keeps working.
+#
+# Both files have the shareware episode's data in them, so it is fetched for
+# the build. It goes nowhere else: not into the repository or an artifact.
+
+on:
+  # Anything landing on main is a release. Moving the tag does not match a
+  # branch filter, so it cannot start this again.
+  push:
+    branches:
+      - main
+    # Words and pictures cannot change the game; workflow_dispatch forces a
+    # release by hand.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+# One at a time, and the newest push goes next. A run is left to finish, as
+# one stopped while replacing a file would leave the release without it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DUKE_SHA256: e89cb6b7758c0357f2fa90e6a221a8eb530716a6e594cdea6fb269fa4db8bf86
+
+jobs:
+  release:
+    # what stops a manual dispatch from some other branch releasing it
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Write, to move the tag and replace the files.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch the shareware episode
+        # from FreeNukum ST's release, or else from the archive the README
+        # links to, and only ever the file the converter was written for
+        run: |
+          mkdir -p data
+          gh release download latest -R neilrackett/atarist-freenukum \
+              -p 1duke.zip -D data --clobber \
+            || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 \
+              -o data/1duke.zip \
+              https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip
+          echo "$DUKE_SHA256  data/1duke.zip" | sha256sum -c -
+
+      - name: Build the game
+        # what zxcmd runs, without installing it. The compiler is at its most
+        # thorough, so this is the slow part.
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD":/src \
+              --user "$(id -u):$(id -g)" \
+              neilrackett/zxspectrum-toolkit-docker-x86_64:latest \
+              make
+
+      - name: Test the game
+        # by playing it. With the 128's ROMs, that includes loading the tape.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy spectrum-roms
+          make test
+
+      - name: Replace the files on the latest release
+        run: |
+          gh release upload latest dist/freenukum.z80 dist/freenukum.tap \
+              --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Move the latest tag onto this commit
+        # Last, so that it never marks a commit whose files did not make it
+        # onto the release. Through the API, as `git push` is refused for a
+        # commit that touches .github/workflows. PATCH moves the tag; POST is
+        # for when there is none.
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" \
+              -f sha="$GITHUB_SHA" -F force=true --silent \
+            || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref=refs/tags/latest -f sha="$GITHUB_SHA" --silent
