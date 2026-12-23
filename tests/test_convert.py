@@ -90,6 +90,55 @@ class Levels(unittest.TestCase):
             convert.convert(data(WORLDAL1=b"short"))
 
 
+class Colours(unittest.TestCase):
+    def test_hero_has_a_colour_to_a_cell(self):
+        rnd = random.Random(5)
+        man = [[rnd.choice((None, 0, 1, 7, 8, 9, 12, 13, 14, 15))
+                for _ in range(256)] for _ in range(64)]
+        new = convert.hero_tiles(man)
+        for tile in new:
+            for cell in convert.cells(tile):
+                self.assertLessEqual(len(set(cell) - {None, 0}), 1)
+        # hair, face, arms and gun, legs, the same whichever way he faces
+        for right, back in convert.HERO_FRAMES.items():
+            for q, want in enumerate(((14, 14, 12, 12), (14, 14, 12, 12),
+                                      (12, 12, 9, 9), (15, 15, 9, 9))):
+                got = new[right + q]
+                for cell, colour in zip(convert.cells(got), want):
+                    self.assertLessEqual(set(cell), {None, 0, colour})
+                other = new[right - back + (q ^ 1)]
+                self.assertEqual(
+                    [r for y in range(0, 256, 16)
+                     for r in reversed(got[y:y + 16])], other)
+
+    def test_two_shades(self):
+        # stripes of red and dark red: red on black
+        rows, attr = convert.wall_cell(([4] * 8 + [12] * 8) * 4)
+        self.assertEqual((rows, attr), (bytes([0, 255] * 4), 0x42))
+        # wider ones: the darker is a mix, of black on what is mostly blue
+        rows, attr = convert.wall_cell(([1] * 4 + [9] * 4) * 8)
+        self.assertEqual((rows, attr), (bytes([0xA0, 0x50] * 4), 0x48))
+        # dark red alone is not black
+        self.assertEqual(convert.wall_cell([4] * 64)[1] >> 3 & 7, 2)
+
+    def test_dark_grey_is_not_blue(self):
+        rows, attr = convert.wall_cell([8] * 64)
+        self.assertEqual(attr, 7)
+        self.assertEqual(sum(bin(r).count("1") for r in rows), 4)
+
+    def test_light_walls_have_light_paper(self):
+        # so that it is what a sprite in front of them has behind it
+        rows, attr = convert.wall_cell([0] * 8 + [7] * 56)
+        self.assertEqual((rows, attr), (bytes([255] + [0] * 7), 7 << 3))
+
+    def test_dull_sprites_are_whole(self):
+        # a dark red key with a light edge, and a shaded one with yellow
+        key = [None] * 128 + [4] * 96 + [12] * 32
+        fire = [None] * 128 + [4] * 60 + [12] * 60 + [14] * 8
+        self.assertEqual(convert.dull(key), {2})
+        self.assertEqual(convert.dull(fire), set())
+
+
 class Title(unittest.TestCase):
     def test_lettering_keeps_its_size(self):
         rnd = random.Random(7)

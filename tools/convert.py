@@ -138,8 +138,64 @@ def static_cell(px):
     return bytes(rows), ((ib | (pb if not ic else 0)) << 6) | (pc << 3) | ic
 
 
-def sprite_cell(px):
+def two_shades(px):
+    """Where a cell is a colour and the darker one of the same hue, which are
+    one colour here, mix the darker from the other and black. Thin stripes of
+    it are black, as a mix would not show."""
+    for dark in (1, 2, 3, 4, 5):
+        light = dark + 8
+        few, many = px.count(light), px.count(dark)
+        if not many or few * 2 < many or 6 in px \
+                or few + many + px.count(0) < 56:
+            continue
+        out = list(px)
+        for i, p in enumerate(px):
+            if p == dark:
+                thin = all(px[j] == light for j in (i - 8, i + 8)
+                           if 0 <= j < 64)
+                out[i] = 0 if thin or not (i ^ i >> 3) & 1 else light
+        return out
+    return px
+
+
+def wall_cell(px):
+    """static_cell for what sprites go in front of. They have the wall's PAPER
+    behind them and none of its INK, so PAPER is what there is most of, and
+    dark wherever there is a choice."""
+    if DARK_GREY in px and all(p in (0, DARK_GREY) for p in px):
+        # white dots: few where it is all the same, more to show an outline
+        n = px.count(DARK_GREY)
+        rows = bytearray(8)
+        for i, p in enumerate(px):
+            x, y = i & 7, i >> 3
+            if n == 64:
+                on = not y & 3 and (x + y // 2) % 4 == 0
+            else:
+                on = (x + 2 * y) % 4 == 0 if n > 24 else not (x + y) & 1
+            if p and on:
+                rows[y] |= 0x80 >> x
+        return bytes(rows), 7
+    rows, attr = static_cell(two_shades(px))
+    if sum(bin(r).count("1") for r in rows) > 44:
+        rows = bytes(r ^ 0xFF for r in rows)
+        attr = attr & 0x40 | (attr & 7) << 3 | attr >> 3 & 7
+    return rows, attr
+
+
+def dull(tile):
+    """The colours a sprite is mostly the darker shade of: the lighter only
+    shines on it, so both are to show. In others the darker is shading."""
+    out = set()
+    for dark in range(1, 7):
+        alone = all(p in (None, 0, DARK_GREY, dark, dark + 8) for p in tile)
+        if tile.count(dark) > (1 if alone else 3) * tile.count(dark + 8):
+            out.add(_spec_colour(dark)[0])
+    return out
+
+
+def sprite_cell(px, both=()):
     """(attribute, sixteen mask/data bytes) for 64 pixels, None clear.
+    Colours in both are drawn in their darker shade as well.
 
     Attribute 0 is an empty cell. Bit 7 marks a cell with no see-through
     pixels, which brings its own PAPER; any other keeps the background's.
@@ -148,7 +204,7 @@ def sprite_cell(px):
     if not solid:
         return 0, bytes([0xFF, 0] * 8)
     if len(solid) == 64:
-        rows, attr = static_cell(px)
+        rows, attr = wall_cell(px)
         out = bytearray()
         for r in rows:
             out += bytes([0, r])
@@ -171,7 +227,8 @@ def sprite_cell(px):
             bit = 0x80 >> x
             if p is None:
                 mask |= bit
-            elif LUM[p] >= floor:
+            elif LUM[p] >= floor or p and colour in both \
+                    and _spec_colour(p)[0] == colour:
                 data |= bit
         out += bytes([mask, data])
     # black alone still needs a non-zero attribute
@@ -216,6 +273,85 @@ def cells(tile):
         for cx in (0, 8):
             yield [tile[(cy + y) * 16 + cx + x]
                    for y in range(8) for x in range(8)]
+
+
+# ---------------------------------------------------------------- the hero
+
+BLOND, FLESH, STEEL, DENIM = 14, 12, 15, 9
+# A cell of a sprite has one colour on black, so his pixel rows are moved to
+# give each part of him cells of its own: hair, face, arms and gun, legs. What
+# goes is a few rows of leg, and three at the top are left empty. These are
+# the rows for standing; two steps of his walk are a pixel lower to the waist.
+HEAD_ROWS = [0, 1, 1, 2, 2] + [4, 5, 6, 7, 8, 9, 11, 12]
+ARM_ROWS = [14, 15, 16, 17, 17, 18, 18, 19]
+LEG_ROWS = [21, 22, 24, 26, 27, 28, 30, 31]
+# the frames facing right, and how far before each is the one facing left
+HERO_FRAMES = {0x10: 16, 0x14: 16, 0x18: 16, 0x1C: 16, 0x24: 4, 0x2C: 4,
+               0x34: 4}
+HERO_LOW = (0x10, 0x18)
+SHOTS = range(294, 298)         # his, among all the sprites
+
+
+def hero_frame(old, low):
+    """32 rows of 32 pixels, from as many: black, or his part's one colour."""
+    legs = [22, 23] + LEG_ROWS[2:] if low else LEG_ROWS
+    new = [[None] * 32] * 3 \
+        + [old[y + low] for y in HEAD_ROWS + ARM_ROWS] + [old[y] for y in legs]
+    out = []
+    for y, row in enumerate(new):
+        if y < 8:
+            parts = [(0, 32, BLOND, (14,))]
+        elif y < 16:
+            # the eyes and the teeth are holes
+            parts = [(0, 32, FLESH, (8, 12, 14) if y in (9, 12)
+                      else (8, 12, 14, 15))]
+        elif y < 24:
+            # the barrel has light ribs on a dark core: fill it in
+            barrel = (7, 8, 15) if 15 in row[24:] else (7, 15)
+            hand = (12,) if y < 21 else ()
+            parts = [(0, 16, FLESH, (7, 12, 15)), (16, 32, STEEL, barrel + hand)]
+        else:
+            parts = [(0, 32, DENIM, (1, 9))]
+        done = [None if p is None else 0 for p in row]
+        for left, right, colour, light in parts:
+            for x in range(left, right):
+                if row[x] in light:
+                    done[x] = colour
+        if y in (14, 15):               # broad shoulders
+            inked = [x for x in range(32) if row[x]]
+            for x in inked and range(inked[0], inked[-1]):
+                done[x] = FLESH
+        elif 8 <= y < 12:               # and no gap behind the ear
+            for x in range(1, 31):
+                if done[x - 1] and done[x + 1]:
+                    done[x] = FLESH
+        out.append(done)
+    return out
+
+
+def shot_tile(tile):
+    """A shot two pixels down, as his gun is, and green without its white."""
+    return [None] * 32 + [10 if p == 15 else p for p in tile[:-32]]
+
+
+def hero_tiles(man):
+    """The tiles of his frames again, so that each cell has a single colour."""
+    man = list(man)
+    for right, back in HERO_FRAMES.items():
+        four = man[right:right + 4]
+        rows = hero_frame([four[y >> 4 << 1][(y & 15) * 16:][:16]
+                           + four[(y >> 4 << 1) + 1][(y & 15) * 16:][:16]
+                           for y in range(32)], int(right in HERO_LOW))
+        for at in (right, right - back):
+            for q in range(4):
+                x, y = (q & 1) * 16, (q >> 1) * 16
+                man[at + q] = [p for r in rows[y:y + 16] for p in r[x:x + 16]]
+            rows = [r[::-1] for r in rows]
+    # hurt, he is bones: without their blue glow, which would colour them
+    for at in range(0x38, 0x40):
+        man[at] = [p if p in (None, 15) else 15 if p == 7 else 0
+                   for p in man[at]]
+    return man
 
 
 # ---------------------------------------------------------------- packing
@@ -773,14 +909,16 @@ def convert(files, warn=lambda s: None):
     for i in range(5):
         man += tiles(f"MAN{i}.DN1", 48, True)
     # walking, jumping, falling, standing: 56 tiles; then the hurt pair
-    sprites += man[:0x38] + man[0xB0:0xB8]
+    sprites += hero_tiles(man[:0x38] + man[0xB0:0xB8])
     sprites += tiles("NUMBERS.DN1", 14, True)
+    for n in SHOTS:
+        sprites[n] = shot_tile(sprites[n])
     assert len(sprites) == NUM_SPRITES
 
     first = bytearray(HEADER + HEADER_SIZE)
     flat = set()                            # those with four cells alike
     for n, t in enumerate(static):
-        four = [static_cell(c) for c in cells(t)]
+        four = [wall_cell(c) for c in cells(t)]
         for q, (rows, attr) in enumerate(four):
             block, cell = divmod(n * 4 + q, 256)
             at = block * 9 * 256 + cell
@@ -794,7 +932,7 @@ def convert(files, warn=lambda s: None):
         if n not in DRAWN or all(p is None for p in t):
             table.append(0)
             continue
-        parts = [sprite_cell(c) for c in cells(t)]
+        parts = [sprite_cell(c, dull(t)) for c in cells(t)]
         blob = bytes(p[0] for p in parts) + b"".join(p[1] for p in parts)
         if blob not in where:
             where[blob] = len(made)

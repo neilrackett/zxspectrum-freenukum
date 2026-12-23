@@ -422,6 +422,25 @@ class Play(unittest.TestCase):
         joy.value = 0
         self.assertGreater(g.hero("x"), x + 3)
 
+    def test_colours_in_front_of_walls(self):
+        """The hero has his colours, and the wall's PAPER but not its INK."""
+        def look(level, x, y):
+            g = play(level)
+            g.go(x, y, 6)
+            g.hero("immune", 0)
+            g.ticks(2)
+            d = g.screen()
+            cx = g.hero("x") - g.peek("_cam_x")
+            cy = g.hero("y") - g.peek("_cam_y")
+            return [{d[6144 + (cy + r) * 32 + cx + i] for i in (0, 1)}
+                    for r in range(4)]
+        # dark: yellow, red, a red arm and a white gun, blue, all BRIGHT
+        self.assertEqual(look(1, 118, 56),
+                         [{0x46}, {0x42}, {0x42, 0x47}, {0x41}])
+        # light grey: the gun is black, and nothing is BRIGHT
+        self.assertEqual(look(3, 110, 64),
+                         [{0x3E}, {0x3A}, {0x3A, 0x38}, {0x39}])
+
     def test_speed(self):
         """12.5 ticks a second standing still; never below half walking."""
         for n in range(1, 13):

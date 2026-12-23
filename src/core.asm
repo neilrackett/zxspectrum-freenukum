@@ -869,13 +869,26 @@ rs_new: ld      a,(dynused)
         jr      nz,rs_opq
         set     6,h                     ; see drawcell
         push    de
+        ld      a,c
+        and     7
+        jr      z,rs_cut
+        xor     a                       ; none of the wall's INK stays, as it
+        REPT    8                       ; would be in the sprite's colour
+        ld      (de),a
+        inc     e
+        ENDR
+        ld      a,h
+        add     a,8
+        ld      h,a
+        jr      rs_att
+rs_cut:                                 ; a cell of outline is cut out of it
         REPT    8
         ld      a,(hl)
         ld      (de),a
         inc     h
         inc     e
         ENDR
-        ld      b,(hl)                  ; its attribute
+rs_att: ld      b,(hl)                  ; its attribute
         pop     de
 rs_opq: ld      a,(dynused)
         dec     a
@@ -884,21 +897,29 @@ rs_opq: ld      a,(dynused)
 rs_mix: ld      a,c                     ; the sprite's colour goes on
         bit     7,a
         jr      nz,rs_op
+        and     7
         ld      a,b
+        jr      z,rs_op                 ; outline alone has none
         and     $38
+        ld      a,c
+        jr      z,rs_op                 ; on black, its own BRIGHT too
+        and     7
+        ld      c,a
+        ld      a,b                     ; else PAPER keeps the one it has
+        and     $78
+        ld      b,a
+        rrca
+        rrca
+        rrca
+        and     7
+        cp      c                       ; the same INK as PAPER won't do:
+        jr      nz,rs_ink
+        cp      4                       ; white on the dark ones, or black
+        sbc     a,a
+        and     7
+        ld      c,a
+rs_ink: ld      a,b
         or      c
-        ld      b,a                     ; the same INK as PAPER won't do
-        rrca
-        rrca
-        rrca
-        xor     b
-        and     7
-        ld      a,b
-        jr      nz,rs_op
-        and     7
-        ld      a,b
-        jr      z,rs_op                 ; but black is meant to vanish
-        xor     4
 rs_op:  and     $7F
         ld      (hl),a
         ret
