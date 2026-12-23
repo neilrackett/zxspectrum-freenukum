@@ -9,12 +9,12 @@ A demake of Duke Nukem, Episode 1 (the shareware episode) for the ZX Spectrum 12
 
 FreeNukum ZX brings all twelve levels at full size, with every enemy, item, puzzle, score and sound effects, with scrolling in every direction to the ZX Spectrum 128K!
 
-The game comes without its data, but it's easy to create it: just drop the [freely distributable shareware episode, `1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip), on the [web converter](https://labs.neilrackett.com/zxspectrum-freenukum/) to create:
+Download it from the [latest release](https://github.com/neilrackett/zxspectrum-freenukum/releases/latest), ready to play, with the shareware episode's data already in it:
 
 - `freenukum.z80`, a snapshot for an emulator
 - `freenukum.tap`, a tape for an emulator or a real machine: choose **Tape Loader** on the 128
 
-The converter runs in your browser and nothing is uploaded.
+Or make the same files yourself: just drop the [freely distributable shareware episode, `1duke.zip`](https://ftp.zx.net.nz/pub/archive/ftp.3drealms.com/share/1duke.zip), on the [web converter](https://labs.neilrackett.com/zxspectrum-freenukum/). It runs in your browser and nothing is uploaded.
 
 ## Controls
 
