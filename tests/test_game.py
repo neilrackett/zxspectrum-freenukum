@@ -9,10 +9,14 @@ ROMs for the tape. What is missing is skipped.
 import ctypes
 import os
 import random
+import sys
 import unittest
 
 import names
 from spectrum import ROOT, Spectrum, read, roms
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import convert  # noqa: E402
 
 SNAP = os.path.join(ROOT, "dist", "freenukum.z80")
 TAPE = os.path.join(ROOT, "dist", "freenukum.tap")
@@ -345,6 +349,33 @@ class Play(unittest.TestCase):
         self.assertFalse(g.hero("walking"))
         self.assertEqual(g.hero("x"), x)        # the numbers do nothing
 
+    def test_story(self):
+        """Each picture is there, whole but for the box with the words."""
+        def cells(screen, box):
+            return [(screen[6144 + row * 32 + col], [
+                screen[(row & 24) << 8 | y << 8 | (row & 7) << 5 | col]
+                for y in range(8)])
+                for row in range(24) if row not in box for col in range(32)]
+
+        for level, shows in (1, "PROTON DUKE"), (13, "PROTON DUKE END END"):
+            g = Game()
+            g.z80(read(SNAP))
+            g.run(150)
+            g.poke("_first_level", level)
+            for name in shows.split():
+                g.tap_key("SPACE")
+                g.run(80)
+                at = names.define("HEADER") + 2 * names.define("NSPRITES") \
+                    + 3 * names.define("DIR_" + name)
+                bank, where = g.peek(at, 1), g.peek16(at + 1, 1) - 0xC000
+                want = convert.unpack(bytes(g.ram[
+                    bank * 0x4000 + where:(bank + 1) * 0x4000]), 6912)
+                box = range(8, 14) if name == "END" else range(18, 24)
+                self.assertEqual(cells(g.screen(), box), cells(want, box),
+                                 (level, name))
+            g.tap_key("SPACE")
+            self.assertEqual(g.until_playing(150), level == 1)
+
     def test_help(self):
         if not roms():
             self.skipTest("no ROMs")
@@ -368,7 +399,7 @@ class Play(unittest.TestCase):
             self.assertEqual(lines[0], "Q          Jump or use")
             self.assertIn(last, lines)
             self.assertNotIn("?", "".join(lines))
-            g.tap_key("SPACE")                      # away with it, and no start
+            g.tap_key("SPACE")                  # away with it, and no start
             g.run(60)
             self.assertEqual(g.screen(), title)
 

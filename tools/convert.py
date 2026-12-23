@@ -22,7 +22,7 @@ Bank layout (everything is seen at $C000):
   3  sprites 0-239, 68 bytes each: 4 attributes, then 4 cells x 8 rows of
      mask, data
   4  sprites 240-479
-  6  levels, title picture, sounds; what does not fit goes after the
+  6  levels, pictures, sounds; what does not fit goes after the
   7  sprites in 3 and 4, or the header in 1
 """
 
@@ -40,7 +40,11 @@ NUM_SPRITES = 516           # ANIM 288, OBJECT 150, hero 64, NUMBERS 14
 NUM_SOUNDS = 44
 MAX_LOCAL = 224             # different tiles in a level: see core.asm
 LEVELS = 13                 # directory entries, 0 unused
-HEADER_SIZE = NUM_SPRITES * 2 + (LEVELS + 2) * 3
+PICTURES = {"title": "DN.DN1", "proton": "BADGUY.DN1", "duke": "DUKE.DN1",
+            "end": "END.DN1"}
+# the directory after the levels, as in game.h
+EXTRAS = ["title", "sounds", "proton", "duke", "end"]
+HEADER_SIZE = NUM_SPRITES * 2 + (LEVELS + len(EXTRAS)) * 3
 
 SOLID = 192
 SOLID_BLACK = SOLID + 65
@@ -629,12 +633,37 @@ LETTERING = [
 SIGN_F1, SIGN_H, SIGN_KEY = (306, 78, 315, 83), (296, 84, 300, 89), (307, 78)
 
 
-def picture(raw, name):
-    """The title: 320x200, four planes one after another, as a screen."""
+def unplane(raw, name):
+    """Rows of pixels from a picture: 320x200, one plane after another."""
     if len(raw) < 32000:
         raise DataError(f"{name} is {len(raw)} bytes; a picture is 32000")
-    old = [[sum((raw[i * 8000 + y * 40 + (x >> 3)] >> (7 - (x & 7)) & 1) << i
-                for i in range(4)) for x in range(320)] for y in range(200)]
+    return [[sum((raw[i * 8000 + y * 40 + (x >> 3)] >> (7 - (x & 7)) & 1) << i
+                 for i in range(4)) for x in range(320)] for y in range(200)]
+
+
+def shrink(old):
+    return [[old[y * 25 // 24][x * 5 // 4] for x in range(256)]
+            for y in range(192)]
+
+
+def on_screen(new, change=lambda px, cx, cy: px):
+    """256x192 pixels as a Spectrum screen, each cell changed on the way."""
+    out = bytearray(6912)
+    for cy in range(24):
+        for cx in range(32):
+            px = [p for row in new[cy * 8:cy * 8 + 8]
+                  for p in row[cx * 8:cx * 8 + 8]]
+            rows, attr = static_cell(change(px, cx, cy))
+            at = ((cy & 24) << 8) | ((cy & 7) << 5) | cx
+            for y in range(8):
+                out[at + (y << 8)] = rows[y]
+            out[6144 + cy * 32 + cx] = attr
+    return bytes(out)
+
+
+def title_screen(raw, name):
+    """The title, with its lettering, its logo and Duke's eyes seen to."""
+    old = unplane(raw, name)
 
     def cut(left, top, right, bottom):
         return [row[left:right] for row in old[top:bottom]]
@@ -658,8 +687,7 @@ def picture(raw, name):
     # a star in the cells of the board's top edge would be as white as that is
     fill(old, 0, 0, 8, 320, 12)
 
-    new = [[old[y * 25 // 24][x * 5 // 4] for x in range(256)]
-           for y in range(192)]
+    new = shrink(old)
     for part, (x, y) in letters:
         # nothing else in its cells, to want a colour of its own
         fill(new, 0, x & ~7, y & ~7, (x + len(part[0]) + 7) & ~7,
@@ -678,19 +706,45 @@ def picture(raw, name):
                          else 0 for x in range(8)] for row in part],
                   cx * 8, cy * 8)
 
-    out = bytearray(6912)
-    for cy in range(24):
-        for cx in range(32):
-            px = [p for row in new[cy * 8:cy * 8 + 8]
-                  for p in row[cx * 8:cx * 8 + 8]]
-            if (cx, cy) in EYES:
-                px = [p if p in SKIN else 0 for p in px]
-            rows, attr = static_cell(px)
-            at = ((cy & 24) << 8) | ((cy & 7) << 5) | cx
-            for y in range(8):
-                out[at + (y << 8)] = rows[y]
-            out[6144 + cy * 32 + cx] = attr
-    return bytes(out)
+    return on_screen(new, lambda px, cx, cy: [
+        p if p in SKIN else 0 for p in px] if (cx, cy) in EYES else px)
+
+
+# The story's two heads, on black, are narrow enough to keep their size. This
+# is how far each moves, for the cells to fall well on the face, and the lines
+# of the picture with yellow eyebrows; the last six rows of the screen are for
+# what he says.
+HEADS = {"proton": (-32, 2, ()), "duke": (-32, -4, range(29, 50))}
+HEAD_LINES = 144
+
+
+def head_screen(raw, name, across, down, brows):
+    old = unplane(raw, name)
+    new = [[0] * 256 for _ in range(192)]
+    for y in range(max(0, down), min(HEAD_LINES, 200 + down)):
+        row = old[y - down]
+        for x in range(256):
+            p = row[x - across]
+            if p == 6:
+                # brown: the lines of a face, but skin between a brow's hairs
+                p = 4 if y - down in brows else 0
+            elif p == DARK_GREY:
+                # metal: half of it white, or a quarter where the picture has
+                # it dotted with black already
+                full = row[x - across - 1] and row[x - across + 1]
+                p = 7 if (x + y if full else y) & 1 else 0
+            new[y][x] = p
+
+    def creases(px, cx, cy):
+        """A few dark pixels on a light cell are lines too, and show in
+        black: a cell has only one brightness, so they would be lost. Not
+        with yellow there, which is an eyebrow and wants the other colour."""
+        for dark, light in (4, 12), (5, 13):
+            if 14 not in px and px.count(dark) <= 20 and px.count(light) > 32:
+                px = [0 if p == dark else p for p in px]
+        return px
+
+    return on_screen(new, creases)
 
 
 # ---------------------------------------------------------------- the lot
@@ -765,10 +819,16 @@ def convert(files, warn=lambda s: None):
             blobs[n] = convert_level(files[name], name, warn, flat)
     if 1 not in blobs:
         raise DataError("WORLDAL1.DN1 is missing")
-    screen = None
-    if "DN.DN1" in files:
-        screen = picture(files["DN.DN1"], "DN.DN1")
-        blobs["title"] = pack(screen)
+    screens = {}
+    for key, name in PICTURES.items():
+        if name in files:
+            if key == "title":
+                screens[key] = title_screen(files[name], name)
+            elif key in HEADS:
+                screens[key] = head_screen(files[name], name, *HEADS[key])
+            else:
+                screens[key] = on_screen(shrink(unplane(files[name], name)))
+            blobs[key] = pack(screens[key])
     blobs["sounds"], nsounds = read_sounds(
         [files.get("DUKE1.DN1"), files.get("DUKE1-B.DN1")])
 
@@ -780,12 +840,12 @@ def convert(files, warn=lambda s: None):
             if len(banks[b]) + len(blobs[key]) <= 0x4000:
                 break
         else:
-            raise DataError("the levels, title and sounds do not fit")
+            raise DataError("the levels, pictures and sounds do not fit")
         place[key] = b, 0xC000 + len(banks[b])
         banks[b] += blobs[key]
 
     head = b"".join(v.to_bytes(2, "little") for v in table)
-    for key in list(range(LEVELS)) + ["title", "sounds"]:
+    for key in list(range(LEVELS)) + EXTRAS:
         b, at = place.get(key, (0, 0))
         head += bytes((b, at & 255, at >> 8))
     assert len(head) == HEADER_SIZE
@@ -796,7 +856,7 @@ def convert(files, warn=lambda s: None):
                                                if isinstance(k, int)),
         "sounds": nsounds,
         "free": sum(0x4000 - len(bank) for bank in banks.values()),
-        "screen": screen,
+        "screen": screens.get("title"),
     }
     return {b: bytes(v) for b, v in banks.items()}, report
 

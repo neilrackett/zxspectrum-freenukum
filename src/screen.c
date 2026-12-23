@@ -74,8 +74,8 @@ static void wait_key(void)
   let_go();
 }
 
-#define MSGCOL 4                /* a message's text; its box is one more */
-#define MSGROW 7
+/* A message's text; its box is one more */
+static u8 msg_col = 4, msg_row = 7;
 #define MSGWIDTH 24
 #define MSGATTR 0x4F
 
@@ -83,12 +83,12 @@ static void wait_key(void)
  * down it comes. Returns its last row. */
 static u8 wrap(const char *p, u8 print)
 {
-  u8 row = MSGROW, col = 0, n, i;
+  u8 row = msg_row, col = 0, n, i;
   while (*p) {
     for (n = 0; p[n] && p[n] != ' '; n++);
     if (col + n > MSGWIDTH) { row++; col = 0; }
     if (print)
-      for (i = 0; i < n; i++) glyph(MSGCOL + col + i, row, MSGATTR, p[i]);
+      for (i = 0; i < n; i++) glyph(msg_col + col + i, row, MSGATTR, p[i]);
     col += n + 1;
     p += n;
     if (*p) p++;
@@ -100,8 +100,8 @@ static u8 wrap(const char *p, u8 print)
 static void box(u8 last)
 {
   u8 row, col;
-  for (row = MSGROW - 1; row <= last + 1; row++)
-    for (col = MSGCOL - 1; col < MSGCOL + MSGWIDTH + 1; col++)
+  for (row = msg_row - 1; row <= last + 1; row++)
+    for (col = msg_col - 1; col < msg_col + MSGWIDTH + 1; col++)
       glyph(col, row, MSGATTR, ' ');
 }
 
@@ -131,14 +131,14 @@ static const char *const keys_help[] = {
 void help(void)
 {
   u8 i;
-  box(kempston ? MSGROW + 7 : MSGROW + 6);
+  box(kempston ? msg_row + 7 : msg_row + 6);
   light = 1;
-  for (i = 0; i < 5; i++) text(MSGCOL, MSGROW + i, MSGATTR, keys_help[i]);
+  for (i = 0; i < 5; i++) text(msg_col, msg_row + i, MSGATTR, keys_help[i]);
   if (kempston) {
-    text(MSGCOL, MSGROW + 6, MSGATTR, "Joystick   Walk and fire");
-    text(MSGCOL, MSGROW + 7, MSGATTR, "Push up    Jump or use");
+    text(msg_col, msg_row + 6, MSGATTR, "Joystick   Walk and fire");
+    text(msg_col, msg_row + 7, MSGATTR, "Push up    Jump or use");
   } else
-    text(MSGCOL, MSGROW + 6, MSGATTR, "No Kempston joystick");
+    text(msg_col, msg_row + 6, MSGATTR, "No Kempston joystick");
   light = 0;
   box_done();
 }
@@ -203,6 +203,28 @@ void directory(u8 entry)
   page_in(was);
 }
 
+/* A picture from the directory, or nothing if the data had none */
+static void picture(u8 entry)
+{
+  directory(entry);
+  clear_rows(0, 24, 0);
+  if (lz_ptr) {
+    lz_open();
+    lz_unpack(0x4000 + 6912);
+  }
+}
+
+/* A picture, with something said over it */
+void story(u8 entry, u8 col, u8 row, const char *s)
+{
+  picture(entry);
+  msg_col = col;
+  msg_row = row;
+  message(s);
+  msg_col = 4;
+  msg_row = 7;
+}
+
 /* A Kempston interface reads as five low bits and nothing above them; with
  * none fitted the bus floats, high more often than not. */
 static u8 joy_there(void)
@@ -220,12 +242,7 @@ void title(void)
   u8 k;
 
 again:
-  directory(DIR_TITLE);
-  clear_rows(0, 24, 0);
-  if (lz_ptr) {
-    lz_open();
-    lz_unpack(0x4000 + 6912);
-  }
+  picture(DIR_TITLE);
   kempston = joy_there();
   let_go();
   for (;;) {

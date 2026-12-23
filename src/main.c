@@ -203,14 +203,6 @@ static u8 play_level(u8 n)
   return passed;
 }
 
-static void screenful(const char *a, const char *b)
-{
-  clear_rows(0, 24, 0);
-  message(a);
-  clear_rows(0, 24, 0);
-  message(b);
-}
-
 u8 first_level = 1;             /* the tests change it */
 
 static void campaign(void)
@@ -218,10 +210,12 @@ static void campaign(void)
   u8 n = first_level, r;
   hero_t saved;
 
-  screenful("SO YOU'RE THE PITIFUL HERO THEY SENT TO STOP ME. I, DR. PROTON, "
-            "WILL SOON RULE THE WORLD!",
-            "YOU'RE WRONG, PROTON BREATH. I'LL BE DONE WITH YOU AND STILL "
-            "HAVE TIME TO WATCH OPRAH!");
+  story(DIR_PROTON, 1, 19,
+        "SO YOU'RE THE PITIFUL HERO THEY SENT TO STOP ME. I, DR. PROTON, "
+        "WILL SOON RULE THE WORLD!");
+  story(DIR_DUKE, 7, 19,
+        "YOU'RE WRONG, PROTON BREATH. I'LL BE DONE WITH YOU AND STILL "
+        "HAVE TIME TO WATCH OPRAH!");
   hero.score = 0;
   hero.health = 8;
   hero.firepower = 1;
@@ -248,10 +242,12 @@ static void campaign(void)
     n += n == 1 ? 2 : 1;
   }
   snd_play(S_THEND);
-  screenful("INCREDIBLE WORK, DUKE! YOU WRECKED DR. PROTON'S ARMY OF TECHBOTS "
-            "AND SAVED THE CITY!",
-            "BUT PROTON HAS FLED TO HIS SECRET MOONBASE. THE CHASE CONTINUES "
-            "IN EPISODE TWO!");
+  story(DIR_END, 7, 9,
+        "INCREDIBLE WORK, DUKE! YOU WRECKED DR. PROTON'S ARMY OF TECHBOTS "
+        "AND SAVED THE CITY!");
+  story(DIR_END, 7, 9,
+        "BUT PROTON HAS FLED TO HIS SECRET MOONBASE. THE CHASE CONTINUES "
+        "IN EPISODE TWO!");
 }
 
 void main(void)

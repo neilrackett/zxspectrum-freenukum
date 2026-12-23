@@ -106,7 +106,7 @@ class Title(unittest.TestCase):
                         at = plane * 8000 + v * 40 + (u >> 3)
                         bit = 128 >> (u & 7)
                         raw[at] = raw[at] & ~bit | (bit if ink else 0)
-        screen = convert.picture(bytes(raw), "DN.DN1")
+        screen = convert.title_screen(bytes(raw), "DN.DN1")
         left, top, right, bottom = convert.SIGN_F1
         for (x, y), (u, v, ink) in on.items():
             if left <= u < right and top <= v < bottom:
@@ -117,11 +117,46 @@ class Title(unittest.TestCase):
     def test_logo_is_camouflage_on_black(self):
         rnd = random.Random(8)
         raw = bytes(rnd.randrange(256) for _ in range(32000))
-        screen = convert.picture(raw, "DN.DN1")
+        screen = convert.title_screen(raw, "DN.DN1")
         left, top, right, bottom = convert.LOGO
         found = {screen[6144 + y * 32 + x]
                  for y in range(top, bottom) for x in range(left, right)}
         self.assertEqual(found, {0x04, 0x44, 0x06})     # greens and brown
+
+
+class Story(unittest.TestCase):
+    def test_heads_keep_their_size(self):
+        rnd = random.Random(9)
+        for across, down, brows in convert.HEADS.values():
+            raw, on = bytearray(32000), set()
+            for v in range(10, 130):
+                for u in range(90, 240):
+                    if rnd.randrange(2):
+                        on.add((u + across, v + down))
+                        for plane in range(4):          # white
+                            raw[plane * 8000 + v * 40 + (u >> 3)] |= \
+                                128 >> (u & 7)
+            screen = convert.head_screen(bytes(raw), "", across, down, brows)
+            self.assertEqual({(x, y) for y in range(192) for x in range(256)
+                              if screen[(y & 0xC0) << 5 | (y & 7) << 8
+                                        | (y & 0x38) << 2 | x >> 3]
+                              >> (7 - (x & 7)) & 1}, on)
+
+    def test_pictures_are_packed_whole(self):
+        raw = bytes(random.Random(4).choice((0, 0, 0, 255))
+                    for _ in range(80)) * 400
+        files = data(**{n[:-4]: raw for n in convert.PICTURES.values()})
+        banks, _ = convert.convert(files)
+        for key in convert.PICTURES:
+            at = convert.HEADER + convert.NUM_SPRITES * 2 + 3 * (
+                convert.LEVELS + convert.EXTRAS.index(key))
+            bank, where = banks[1][at], int.from_bytes(
+                banks[1][at + 1:at + 3], "little") - 0xC000
+            screen = convert.unpack(banks[bank][where:], 6912)
+            if key == "end":
+                self.assertEqual(screen, convert.on_screen(
+                    convert.shrink(convert.unplane(raw, ""))))
+            self.assertEqual(len(screen), 6912)
 
 
 class Output(unittest.TestCase):
@@ -152,8 +187,11 @@ class Agreement(unittest.TestCase):
     def test_header(self):
         self.assertEqual(names.define("NSPRITES"), convert.NUM_SPRITES)
         self.assertEqual(names.define("HEADER"), 0xC000 + convert.HEADER)
-        self.assertEqual(names.define("DIR_TITLE"), convert.LEVELS)
-        self.assertEqual(names.define("DIR_SOUND"), convert.LEVELS + 1)
+        for name, key in (("TITLE", "title"), ("SOUND", "sounds"),
+                          ("PROTON", "proton"), ("DUKE", "duke"),
+                          ("END", "end")):
+            self.assertEqual(names.define("DIR_" + name),
+                             convert.LEVELS + convert.EXTRAS.index(key))
         self.assertEqual(list(vars(names.enum("S_"))), convert.SOUND_NAMES)
 
     def test_core(self):

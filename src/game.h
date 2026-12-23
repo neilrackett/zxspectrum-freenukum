@@ -62,6 +62,9 @@ extern u16 spr_id, scan_end, lz_ptr, snd_table;
 #define ACTORSEND 0xFFF0        /* one more would not fit after this */
 #define DIR_TITLE 13
 #define DIR_SOUND 14
+#define DIR_PROTON 15
+#define DIR_DUKE 16
+#define DIR_END 17
 
 /* ---- actors: ten bytes, in the level's bank ----
  * Positions and sizes are in cells, half a tile. */
@@ -221,6 +224,7 @@ void hud_frame(void);
 u8 controls(void);
 void help(void);
 void title(void);
+void story(u8 entry, u8 col, u8 row, const char *s);
 void directory(u8 entry);
 
 #endif

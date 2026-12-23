@@ -84,8 +84,8 @@ publishes it to the `gh-pages` branch on a push to `main`.
 ## How it works
 
 **Memory.** The program, buffers and stack live below `$C000`. Above it, bank 0 holds the level being
-played, bank 1 the tiles, banks 3 and 4 the sprites and banks 6 and 7 the packed levels, title and
-sounds.
+played, bank 1 the tiles, banks 3 and 4 the sprites and banks 6 and 7 the packed levels, pictures
+and sounds.
 
 **Drawing.** Every frame builds a list of the 640 cells it wants on the screen, as addresses of 8×8
 pictures, compares it with the list of what is there, and copies the ones that differ. Sprites are
